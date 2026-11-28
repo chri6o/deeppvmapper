@@ -315,3 +315,18 @@ def test_outline_auto_tolerance(tmp_path):
     assert (got & want).sum() / (got | want).sum() > 0.75
     t = annotate.suggest_tolerance(str(tmp_path), "a")
     assert 6 <= t <= 40
+
+
+def test_list_items_skips_class_files(tmp_path):
+    import json
+    import numpy as np
+    from PIL import Image
+    from pvmapper import annotate, training
+    d = str(tmp_path)
+    Image.fromarray(np.zeros((40, 40, 3), np.uint8)).save(tmp_path / "a.jpg")
+    (tmp_path / "a.json").write_text(json.dumps({"id": "a", "name": "a", "label": 0, "label_kind": "det_none", "status": "done"}))
+    annotate.save_annotation(d, "a", [], None, "done", "user", negatives=[], classes={"gaube": [[[1, 1], [9, 1], [9, 9]]]})
+    assert (tmp_path / "a.cls.json").exists()
+    items = annotate.list_items(d)
+    assert [m["name"] for m in items] == ["a"], "a.cls.json is no image (28.11.2026: KeyError 'label_kind' at training)"
+    assert [m["id"] for m in training.reviewed_items(d)[0]] == ["a"]

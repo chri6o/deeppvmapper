@@ -101,10 +101,13 @@ def list_items(d) -> list[dict]:
         return []
     out = []
     for f in sorted(os.listdir(d)):
-        if f.endswith(".json") and not f.endswith(".tmp"):
+        # only the meta files: <name>.cls.json (polygons per class, 19.11.2026) is no image
+        if f.endswith(".json") and not f.endswith((".tmp", ".cls.json")):
             try:
                 m = read_meta(d, f[:-5])
             except Exception:                                    # noqa: BLE001
+                continue
+            if "name" not in m or "label" not in m:
                 continue
             m["effective_label"] = effective_label(m)
             out.append(m)
