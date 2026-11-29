@@ -722,3 +722,87 @@ def test_migrate_concurrently_without_deadlock(con):
     assert not errs
     d = con.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'freiflaeche_methode_check'").fetchone()[0]
     assert "zaunflaeche_kalibriert" in d
+
+
+# -- second check of the coarse search (rerank, docs/freiflaechen.md › Trainingsprogramm) ------------------------------------
+
+def test_rerank_shape_features():
+    from pvmapper.ground import rerank
+    park = rerank.shape_features(sq(13, 52.3, 300))                       # 9 ha square, axis-parallel
+    assert park["log_ha"] == pytest.approx(0.954, abs=0.02) and park["rect"] > 0.98 and park["orient"] < 0.1   # LAEA grid is rotated a few degrees here
+    ring = rerank.shape_features(sq(13, 52.3, 300).difference(sq(13.0005, 52.3005, 150)))
+    assert ring["holes"] == 1 and ring["compact"] < park["compact"]
+
+
+def test_rerank_s2_features():
+    from pvmapper.ground import rerank
+    pv = [600, 700, 650, 900, 1500, 1200]                                  # dark, low NDVI
+    field = [400, 700, 500, 3500, 2200, 1300]                              # green field
+    win, prev = ["2026-07", "2026-08"], ["2025-07", "2025-08"]
+    f = rerank.s2_features({"2026-07": pv, "2026-08": pv, "2025-07": field, "2025-08": field},
+                           {m: field for m in win + prev}, win, prev)
+    assert f["n_months"] == 2 and f["d_ndvi"] > 0.3 and f["d_ndvi_prev"] > 0.3 and f["ndvi"] < f["ndvi_ring"]
+    assert rerank.s2_features({}, {}, win, prev) == {"n_months": 0}
+
+
+def _poly_rows(con, rerank, n, x0, label_kind):
+    """n polygons near x0; label_kind 'pv' (dark, low NDVI) or 'acker' (bright field) with feature noise"""
+    import numpy as np
+    from shapely.geometry import MultiPolygon
+    rng = np.random.default_rng(len(label_kind) * 7 + n)
+    for i in range(n):
+        g = sq(x0 + (i % 20) * 0.02, 52.0 + (i // 20) * 0.02, 150 + 10 * (i % 5))
+        pvlike = label_kind == "pv"
+        f = {k: 0.0 for k in rerank.FEATURES}
+        f.update({"log_ha": 0.5 + rng.normal(0, 0.2), "rect": 0.9 + rng.normal(0, 0.05), "n_months": 3,
+                  "ndvi": (0.2 if pvlike else 0.6) + rng.normal(0, 0.08), "ndvi_ring": 0.6 + rng.normal(0, 0.05),
+                  "d_bright": (-0.4 if pvlike else 0.1) + rng.normal(0, 0.15), "wc_acker": 0.8})
+        f["d_ndvi"] = f["ndvi_ring"] - f["ndvi"]
+        con.execute("INSERT INTO ground_scan_poly (region, month, idx, geom, area_m2, feats, split) VALUES (%s,%s,%s, "
+                    "ST_Multi(ST_SetSRID(ST_GeomFromWKB(decode(%s,'hex')),4326)), %s, %s::jsonb, %s)",
+                    ["de-t", "2026-09", (0 if pvlike else 10000) + i, MultiPolygon([g]).wkb_hex, geo_area(g), json.dumps(f),
+                     inv.split_of(g)])
+        c = g.centroid
+        if pvlike:
+            con.execute("INSERT INTO ground_register (source, unit_id, region, geom, geom_kind, brutto_kw, start_date) VALUES "
+                        "('mastr', %s, 'de-t', ST_SetSRID(ST_MakePoint(%s,%s),4326), 'einheit', 3000, '2024-05-01')",
+                        [f"SEEt{i}", c.x, c.y])
+
+
+def test_rerank_labels_train_apply(con, tmp_path):
+    pytest.importorskip("sklearn")
+    from pvmapper.ground import rerank
+    rerank.schema(con)
+    cfg = {**CFG, "ground_dir": str(tmp_path), "ground_scan_months": 3,
+           "ground_regions": {"de-t": {"cc": "DE", "name": "T", "register": "mastr"}, "pl-t": {"cc": "PL", "name": "P"}}}
+    _poly_rows(con, rerank, 120, 13.0, "pv")
+    _poly_rows(con, rerank, 160, 14.0, "acker")
+    # a later unit (after the window start) next to a field: unknown, not negative
+    con.execute("INSERT INTO ground_register (source, unit_id, region, geom, geom_kind, brutto_kw, start_date) "
+                "SELECT 'mastr', 'SEElate', 'de-t', ST_Centroid(geom), 'einheit', 900, '2026-08-15' FROM ground_scan_poly WHERE idx = 10000")
+    lab = rerank.labels(con, cfg, "de-t", "2026-09")
+    assert lab["mastr:1"] == 120 and lab["mastr:0"] == 159 and lab["ohne:"] == 1
+    rep = rerank.train(con, cfg, ["de-t"], "t1", log=lambda m: None)
+    assert rep["training_oof"]["gefunden_ab_1ha"] >= 0.85 and rep["test"]["auc"] > 0.9
+    assert os.path.exists(tmp_path / "rerank" / "t1.pkl") and (tmp_path / "rerank" / "t1.json").exists()
+    # apply writes the score to the candidates of the search that overlap a polygon
+    g = con.execute("SELECT ST_AsBinary(geom) FROM ground_scan_poly WHERE idx = 10005").fetchone()[0]
+    from shapely import wkb as _wkb
+    store.upsert(con, [_row("ff-de-s2-x", land="DE", region="de-t", herkunft="suche", geom_zaun=_wkb.loads(bytes(g)).geoms[0])])
+    out = rerank.apply(con, cfg, "de-t", "2026-09", "t1", log=lambda m: None)
+    assert out["kandidaten"] == 1
+    k, q = con.execute("SELECT konfidenz, quellen FROM freiflaeche WHERE id = 'ff-de-s2-x'").fetchone()
+    assert k < 0.5 and q["nachpruefung"]["modell"] == "t1"
+
+
+def test_rerank_review_labels_win(con):
+    from shapely.geometry import MultiPolygon
+    from pvmapper.ground import rerank
+    rerank.schema(con)
+    g = sq(17, 52, 200)
+    con.execute("INSERT INTO ground_scan_poly (region, month, idx, geom, area_m2, split) VALUES ('pl-t', '2026-09', 1, "
+                "ST_Multi(ST_SetSRID(ST_GeomFromWKB(decode(%s,'hex')),4326)), 40000, 'train')", [MultiPolygon([g]).wkb_hex])
+    store.upsert(con, [_row("ff-pl-s2-1", region="pl-t", herkunft="suche", geom_zaun=g)])
+    con.execute("UPDATE freiflaeche SET pruefstatus = 'verworfen' WHERE id = 'ff-pl-s2-1'")
+    cfg = {"ground_regions": {"pl-t": {"cc": "PL", "name": "P"}}}
+    assert rerank.labels(con, cfg, "pl-t", "2026-09") == {"review:0": 1}

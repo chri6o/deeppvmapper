@@ -1,0 +1,434 @@
+"""Second check of the coarse search ("Nachprüf-Modell", docs/freiflaechen.md › Trainingsprogramm).
+
+The coarse search (Eurac model on Sentinel-2) finds ground-mounted PV but also many look-alikes. This module scores every polygon
+of a scan with a small gradient-boosting model:
+
+1. `polys`: all PV polygons of the stored scan rasters of a region and month (known plants included: the model must learn on the
+   same kind of geometry it later scores), with shape and context features (WorldCover shares, building share, distance to
+   substations and high-voltage lines from the OSM extract).
+2. `s2`: Sentinel-2 features per polygon and a ring around it via openEO (only the polygons are read, `extent=geojson`):
+   monthly medians of the scan window and the same months one year earlier → NDVI, brightness and SWIR contrast to the
+   surroundings, NDVI change against the year before.
+3. Labels: Germany from the MaStR (units on open land are complete there): a polygon with a unit in operation before the window
+   inside or ≤ 100 m → 1; no unit ≤ 300 m and no known plant → 0; anything else (construction, later units) is left out.
+   Poland: the polygons that overlap a plant checked by hand (confirmed → 1, rejected → 0).
+4. `train`: HistGradientBoosting on the German labels; test = spatial hold-out (10-km blocks, `inventory.split_of`); threshold
+   from out-of-fold scores so that ≥ 90 % of the plants from 1 ha are kept. Model and report under <ground_dir>/rerank/.
+5. `apply`: scores the polygons of a region and writes them to the candidates (`konfidenz`, `quellen.nachpruefung`).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import math
+import os
+import pickle
+import time
+
+import numpy as np
+from shapely import wkb
+from shapely.geometry import MultiPolygon, shape
+
+from .. import geo
+from . import coarse, history, inventory, store
+
+FEATURES_SHAPE = ["log_ha", "rect", "compact", "elong", "holes", "orient", "bld_share"]
+WC_KEYS = ["acker", "gras", "baum", "strauch", "bebaut", "kahl", "wasser", "feucht"]
+FEATURES_CTX = [f"wc_{k}" for k in WC_KEYS] + ["log_d_sub", "log_d_line"]
+FEATURES_S2 = ["ndvi", "ndvi_ring", "d_ndvi", "d_bright", "d_swir", "blue_nir", "ndvi_std", "d_ndvi_prev", "n_months"]
+FEATURES = FEATURES_SHAPE + FEATURES_CTX + FEATURES_S2
+UNIT_IN_M, UNIT_NEAR_M = 100, 300
+TARGET_RECALL = 0.9
+
+
+def schema(con):
+    con.execute("""
+      CREATE TABLE IF NOT EXISTS ground_scan_poly (
+        region   text NOT NULL,
+        month    text NOT NULL,                  -- scan window end (YYYY-MM)
+        idx      integer NOT NULL,               -- order within the scan (tile, polygon)
+        geom     geometry(MultiPolygon,4326) NOT NULL,
+        area_m2  real,
+        feats    jsonb NOT NULL DEFAULT '{}'::jsonb,
+        label    smallint,                       -- 1 PV, 0 no PV, NULL unknown
+        label_src text,                          -- mastr | osm | review | NULL
+        split    text,
+        score    real,
+        model    text,
+        PRIMARY KEY (region, month, idx))""")
+    con.execute("CREATE INDEX IF NOT EXISTS ground_scan_poly_geom ON ground_scan_poly USING gist(geom)")
+
+
+# -- shape and context -------------------------------------------------------------------------------------------------
+
+def shape_features(g_wgs) -> dict:
+    """rectangularity, compactness, elongation, holes, edge orientation (0 = north-south/east-west, 1 = 45°) in a metric CRS"""
+    g = geo.reproject(g_wgs, "EPSG:4326", "EPSG:3035")
+    a, p = g.area, g.length
+    mrr = g.minimum_rotated_rectangle
+    xs, ys = mrr.exterior.coords.xy
+    e1 = math.hypot(xs[1] - xs[0], ys[1] - ys[0])
+    e2 = math.hypot(xs[2] - xs[1], ys[2] - ys[1])
+    ang = math.degrees(math.atan2(ys[1] - ys[0], xs[1] - xs[0])) % 90
+    holes = sum(len(q.interiors) for q in getattr(g, "geoms", [g]))
+    return {"log_ha": round(math.log10(max(a, 1) / 1e4), 4), "rect": round(a / mrr.area, 4) if mrr.area else 0,
+            "compact": round(4 * math.pi * a / p ** 2, 4) if p else 0, "elong": round(max(e1, e2) / max(min(e1, e2), 1), 3),
+            "holes": holes, "orient": round(min(ang, 90 - ang) / 45, 3)}
+
+
+def power_lines(pbf: str, d: str) -> tuple[list, list]:
+    """OSM substations (points/areas) and lines of the transmission and distribution grid (≥ 20 kV where tagged)"""
+    os.makedirs(d, exist_ok=True)
+    out_pbf, out_js = os.path.join(d, "power.osm.pbf"), os.path.join(d, "power.geojsonseq")
+    if not os.path.exists(out_js):
+        inventory.osmium("tags-filter", pbf, "nwr/power=substation,line,minor_line", "-o", out_pbf, "--overwrite")
+        inventory.osmium("export", out_pbf, "-f", "geojsonseq", "-a", "type,id", "-o", out_js, "--overwrite")
+    subs, lines = [], []
+    with open(out_js) as f:
+        for ln in f:
+            ln = ln.strip().lstrip("\x1e")
+            if not ln:
+                continue
+            ft = json.loads(ln)
+            pr = ft.get("properties") or {}
+            g = shape(ft["geometry"])
+            if pr.get("power") == "substation":
+                subs.append(g.centroid)
+            elif pr.get("power") in ("line", "minor_line"):
+                lines.append(g)
+    return subs, lines
+
+
+def _dist_m(g, tree, items) -> float:
+    if tree is None:
+        return 50000.0
+    c = g.centroid
+    i = tree.nearest(c)
+    k = 1 / max(math.cos(math.radians(c.y)), 0.2)
+    return min(50000.0, items[i].distance(c) * 111320 / math.sqrt(k))       # rough metres (enough for a log feature)
+
+
+def scan_dir(cfg: dict, region: str, month: str) -> str:
+    return os.path.join(inventory.workdir(cfg, region), "scan", month)
+
+
+def polys(con, cfg: dict, region: str, month: str, log=print) -> int:
+    """all polygons of the stored scan rasters → ground_scan_poly with shape and context features (replaces the month)"""
+    from shapely.strtree import STRtree
+    d = scan_dir(cfg, region, month)
+    tifs = sorted(f for f in os.listdir(d) if f.endswith(".tif")) if os.path.isdir(d) else []
+    if not tifs:
+        raise RuntimeError(f"Keine Rasterdateien der Grobsuche {region} {month} (erst ground_scan).")
+    base = inventory.workdir(cfg, region)
+    pbf = next((os.path.join(base, f) for f in sorted(os.listdir(base)) if f.endswith(".osm.pbf")
+                and f not in ("solar.osm.pbf", "near.osm.pbf", "buildings.osm.pbf", "power.osm.pbf")), None)
+    subs, lines = power_lines(pbf, os.path.join(base, "rerank")) if pbf else ([], [])
+    st, lt = (STRtree(subs) if subs else None), (STRtree(lines) if lines else None)
+    min_m2 = float(cfg.get("ground_min_ha", 0.5)) * 1e4
+    rows, idx = [], 0
+    for t in tifs:
+        arr, aff, crs = coarse.read_geotiff(os.path.join(d, t))
+        pv = np.nan_to_num(arr[0] if arr.ndim == 3 else arr, nan=0.0)
+        wc = arr[1] if arr.ndim == 3 and arr.shape[0] > 1 else None
+        ps = [g for g in coarse.polygons(pv, aff, crs) if geo.ground_area_m2(g) >= min_m2]
+        if not ps:
+            continue
+        bld = inventory.extract_buildings(pbf, os.path.join(base, "rerank", t[:-4]), ps) if pbf else []
+        btree = STRtree(bld) if bld else None
+        for g in ps:
+            f = shape_features(g)
+            f["bld_share"] = round(inventory.building_share(g, bld, btree), 3)
+            shares = coarse.worldcover_shares(wc, coarse.raster_mask(g, pv.shape, aff, crs)) if wc is not None else {}
+            for k in WC_KEYS:
+                f[f"wc_{k}"] = shares.get(k, 0.0)
+            f["log_d_sub"] = round(math.log10(1 + _dist_m(g, st, subs)), 3)
+            f["log_d_line"] = round(math.log10(1 + _dist_m(g, lt, lines)), 3)
+            gm = g if g.geom_type == "MultiPolygon" else MultiPolygon([g])
+            rows.append((region, month, idx, gm.wkb_hex, geo.ground_area_m2(g), json.dumps(f), inventory.split_of(g)))
+            idx += 1
+    with con.transaction():
+        con.execute("DELETE FROM ground_scan_poly WHERE region = %s AND month = %s", [region, month])
+        for r in rows:
+            con.execute("INSERT INTO ground_scan_poly (region, month, idx, geom, area_m2, feats, split) VALUES "
+                        "(%s,%s,%s, ST_Multi(ST_SetSRID(ST_GeomFromWKB(decode(%s,'hex')),4326)), %s, %s::jsonb, %s)", list(r))
+    log(f"{len(rows)} Flächen ab {min_m2 / 1e4:g} ha aus {len(tifs)} Kacheln ({region}, {month}); Netz aus OSM: "
+        f"{len(subs)} Umspannwerke, {len(lines)} Leitungen")
+    return len(rows)
+
+
+# -- Sentinel-2 --------------------------------------------------------------------------------------------------------
+
+def s2_features(fence: dict[str, list], ring: dict[str, list], window: list[str], prev: list[str]) -> dict:
+    """band medians per month of polygon and ring → contrast features (B02, B03, B04, B08, B11, B12)"""
+    def ndvi(v):
+        return (v[3] - v[2]) / (v[3] + v[2]) if (v[3] + v[2]) else 0.0
+
+    def bright(v):
+        return sum(v[:4]) / 4
+
+    def mean(xs):
+        xs = [x for x in xs if x is not None]
+        return sum(xs) / len(xs) if xs else None
+    w = [m for m in window if m in fence and m in ring]
+    pr = [m for m in prev if m in fence and m in ring]
+    if not w:
+        return {"n_months": 0}
+    nd = [ndvi(fence[m]) for m in w]
+    nr = [ndvi(ring[m]) for m in w]
+    out = {"ndvi": mean(nd), "ndvi_ring": mean(nr), "d_ndvi": mean([b - a for a, b in zip(nd, nr)]),
+           "d_bright": mean([bright(fence[m]) - bright(ring[m]) for m in w]) / 1000,
+           "d_swir": mean([(fence[m][4] - fence[m][5]) / max(fence[m][4] + fence[m][5], 1) -
+                           (ring[m][4] - ring[m][5]) / max(ring[m][4] + ring[m][5], 1) for m in w]),
+           "blue_nir": mean([fence[m][0] / max(fence[m][3], 1) for m in w]),
+           "ndvi_std": float(np.std(nd)) if len(nd) > 1 else 0.0, "n_months": len(w)}
+    if pr:
+        out["d_ndvi_prev"] = out["d_ndvi"] - mean([ndvi(ring[m]) - ndvi(fence[m]) for m in pr])
+    return {k: (round(v, 4) if isinstance(v, float) else v) for k, v in out.items()}
+
+
+def _months(start: str, end: str) -> list[str]:
+    a, b = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
+    out = []
+    while a < b:
+        out.append(a.strftime("%Y-%m"))
+        a = (a.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
+    return out
+
+
+def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 150) -> int:
+    """openEO: monthly band medians of every polygon and its ring, scan window and the same months a year before"""
+    start, end = coarse.window(month, int(cfg.get("ground_scan_months", 3)))
+    p_start = (dt.date.fromisoformat(start) - dt.timedelta(days=365)).replace(day=1).isoformat()
+    p_end = (dt.date.fromisoformat(end) - dt.timedelta(days=365)).replace(day=1).isoformat()
+    win, prev = _months(start, end), _months(p_start, p_end)
+    rows = con.execute("SELECT idx, ST_AsBinary(geom) FROM ground_scan_poly WHERE region = %s AND month = %s "
+                       "AND NOT feats ? 'n_months' ORDER BY idx", [region, month]).fetchall()
+    items = [(str(i), wkb.loads(bytes(g))) for i, g in rows]
+    if not items:
+        job.log("Sentinel-2-Merkmale: nichts zu tun")
+        return 0
+    groups = history.spatial_groups(items, 1000, chunk)
+    d = os.path.join(inventory.workdir(cfg, region), "rerank", f"s2-{month}")
+    os.makedirs(d, exist_ok=True)
+    job.log(f"Sentinel-2-Merkmale für {len(items)} Flächen in {len(groups)} openEO-Aufträgen ({start} – {end} und Vorjahr)")
+    conn = coarse.connect(cfg, job.log)
+    par = max(1, min(int(cfg.get("ground_openeo_parallel", 2)), 2))
+    queue, pending, done = list(range(len(groups))), {}, 0
+    job.total, job.done = len(groups), 0
+
+    def build(fc):                         # two windows as one job: the window, and the same months one year before
+        cur = history.build(conn, fc, start, end, "geojson")
+        old = history.build(conn, fc, p_start, p_end, "geojson")
+        return cur, old
+    while queue or pending:
+        job.check_cancel()
+        while queue and len(pending) < par:
+            i = queue.pop(0)
+            if all(os.path.exists(os.path.join(d, f"teil{i}-{w}.json")) for w in ("cur", "old")):
+                _store_group(con, region, month, groups[i], d, i, win, prev)
+                job.step()
+                continue
+            fc = history.geometries(groups[i])
+            jobs = {}
+            for w, cube in zip(("cur", "old"), build(fc)):
+                bj = coarse.retry(lambda: cube.create_job(title=f"pvmapper Nachprüfung {region} {i} {w}", out_format="JSON"),
+                                  job, "Auftrag anlegen")
+                coarse.retry(bj.start, job, "Auftrag starten")
+                jobs[w] = bj
+            pending[i] = jobs
+            time.sleep(6)
+        time.sleep(float(cfg.get("ground_openeo_poll_s", 30)))
+        for i, jobs in list(pending.items()):
+            states = {w: coarse.retry(bj.status, job, f"Status Teil {i + 1}") for w, bj in jobs.items()}
+            if any(s in ("error", "canceled") for s in states.values()):
+                job.log(f"Teil {i + 1}: openEO-Auftrag {states}")
+                pending.pop(i)
+                job.step(fehler=1)
+                continue
+            if all(s == "finished" for s in states.values()):
+                for w, bj in jobs.items():
+                    assets = coarse.retry(lambda: bj.get_results().get_assets(), job, f"Ergebnis Teil {i + 1}")
+                    a = next((x for x in assets if x.name.endswith(".json")), assets[0])
+                    coarse.retry(lambda: a.download(os.path.join(d, f"teil{i}-{w}.json")), job, f"Download Teil {i + 1}")
+                _store_group(con, region, month, groups[i], d, i, win, prev)
+                pending.pop(i)
+                done += 1
+                job.step()
+    return done
+
+
+def _store_group(con, region, month, group, d, i, win, prev):
+    cur = history.parse_result(open(os.path.join(d, f"teil{i}-cur.json")).read(), 2 * len(group))
+    old = history.parse_result(open(os.path.join(d, f"teil{i}-old.json")).read(), 2 * len(group))
+    for k, (idx, _) in enumerate(group):
+        f = {**cur[2 * k], **old[2 * k]}
+        r = {**cur[2 * k + 1], **old[2 * k + 1]}
+        con.execute("UPDATE ground_scan_poly SET feats = feats || %s::jsonb WHERE region = %s AND month = %s AND idx = %s",
+                    [json.dumps(s2_features(f, r, win, prev)), region, month, int(idx)])
+
+
+# -- labels ------------------------------------------------------------------------------------------------------------
+
+def labels(con, cfg: dict, region: str, month: str) -> dict:
+    """MaStR (DE) or hand review (PL) → label per polygon; see module text"""
+    start, _ = coarse.window(month, int(cfg.get("ground_scan_months", 3)))
+    reg = inventory.regions(cfg)[region]
+    con.execute("UPDATE ground_scan_poly SET label = NULL, label_src = NULL WHERE region = %s AND month = %s", [region, month])
+    if reg.get("register") == "mastr":
+        con.execute("""
+          UPDATE ground_scan_poly p SET label = 1, label_src = 'mastr' WHERE region = %s AND month = %s AND EXISTS (
+            SELECT 1 FROM ground_register r WHERE r.source = 'mastr' AND r.geom IS NOT NULL AND r.start_date < %s
+              AND ST_DWithin(p.geom::geography, r.geom::geography, %s))""", [region, month, start, UNIT_IN_M])
+        con.execute("""
+          UPDATE ground_scan_poly p SET label = 0, label_src = 'mastr' WHERE region = %s AND month = %s AND label IS NULL
+            AND NOT EXISTS (SELECT 1 FROM ground_register r WHERE r.source = 'mastr' AND r.geom IS NOT NULL
+                            AND ST_DWithin(p.geom::geography, r.geom::geography, %s))
+            AND NOT EXISTS (SELECT 1 FROM freiflaeche f WHERE f.herkunft <> 'suche' AND f.pruefstatus <> 'verworfen'
+                            AND f.geom_zaun && p.geom AND ST_Intersects(f.geom_zaun, p.geom))""", [region, month, UNIT_NEAR_M])
+    # hand reviews count everywhere and win over the register
+    con.execute("""
+      UPDATE ground_scan_poly p SET label = CASE WHEN f.pruefstatus = 'verworfen' THEN 0 ELSE 1 END, label_src = 'review'
+      FROM freiflaeche f WHERE p.region = %s AND p.month = %s AND f.pruefstatus IN ('manuell_geprueft', 'verworfen')
+        AND f.geom_zaun && p.geom AND ST_Area(ST_Intersection(f.geom_zaun, p.geom)) > 0.3 * ST_Area(p.geom)""", [region, month])
+    r = con.execute("SELECT label_src, label, count(*) FROM ground_scan_poly WHERE region = %s AND month = %s GROUP BY 1, 2",
+                    [region, month]).fetchall()
+    return {f"{s or 'ohne'}:{'' if lab is None else lab}": n for s, lab, n in r}
+
+
+# -- model -------------------------------------------------------------------------------------------------------------
+
+def _matrix(rows) -> np.ndarray:
+    return np.array([[(f.get(k) if f.get(k) is not None else np.nan) for k in FEATURES] for f in rows], dtype=float)
+
+
+def _recall_threshold(y, s, ha, target=TARGET_RECALL, min_ha=1.0) -> float:
+    """highest threshold that keeps `target` of the positives from `min_ha`"""
+    pos = np.sort(s[(y == 1) & (ha >= min_ha)])
+    if not len(pos):
+        return 0.5
+    return float(pos[int(math.floor((1 - target) * len(pos)))])
+
+
+def metrics(y, s, ha, thr) -> dict:
+    big = ha >= 1.0
+    keep = s >= thr
+    tp, fp = int(((y == 1) & keep).sum()), int(((y == 0) & keep).sum())
+    out = {"n": int(len(y)), "pos": int((y == 1).sum()), "neg": int((y == 0).sum()), "schwelle": round(thr, 3),
+           "gefunden_ab_1ha": round(float(((y == 1) & big & keep).sum() / max(((y == 1) & big).sum(), 1)), 3),
+           "fehlalarm_anteil": round(fp / max(tp + fp, 1), 3),
+           "fehlalarme_weg": round(float(((y == 0) & ~keep).sum() / max((y == 0).sum(), 1)), 3)}
+    try:
+        from sklearn.metrics import roc_auc_score
+        out["auc"] = round(float(roc_auc_score(y, s)), 3) if 0 < y.sum() < len(y) else None
+    except Exception:                                                # noqa: BLE001
+        pass
+    return out
+
+
+def train(con, cfg: dict, regions: list[str], name: str, log=print) -> dict:
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    from sklearn.model_selection import GroupKFold
+    rows = con.execute("SELECT feats, label, split, area_m2, ST_X(ST_Centroid(geom)), ST_Y(ST_Centroid(geom)) FROM ground_scan_poly "
+                       "WHERE region = ANY(%s) AND label IS NOT NULL AND feats ? 'n_months'", [regions]).fetchall()
+    if len(rows) < 100:
+        raise RuntimeError(f"Zu wenige Flächen mit Label und Sentinel-2-Merkmalen ({len(rows)}).")
+    X = _matrix([r[0] for r in rows])
+    y = np.array([r[1] for r in rows])
+    tr = np.array([r[2] != "test" for r in rows])
+    ha = np.array([(r[3] or 0) / 1e4 for r in rows])
+    blocks = np.array([f"{int(r[4] * 10)}_{int(r[5] * 10)}" for r in rows])
+    mk = lambda: HistGradientBoostingClassifier(max_iter=300, learning_rate=0.05, max_leaf_nodes=31, l2_regularization=1.0,  # noqa: E731
+                                                class_weight="balanced", random_state=1)
+    oof = np.zeros(tr.sum())
+    for a, b in GroupKFold(5).split(X[tr], y[tr], blocks[tr]):
+        m = mk().fit(X[tr][a], y[tr][a])
+        oof[b] = m.predict_proba(X[tr][b])[:, 1]
+    thr = _recall_threshold(y[tr], oof, ha[tr])
+    model = mk().fit(X[tr], y[tr])
+    st = model.predict_proba(X[~tr])[:, 1] if (~tr).any() else np.array([])
+    rep = {"name": name, "regionen": regions, "merkmale": FEATURES, "schwelle": round(thr, 3),
+           "training_oof": metrics(y[tr], oof, ha[tr], thr),
+           "test": metrics(y[~tr], st, ha[~tr], thr) if len(st) else None, "erstellt": dt.datetime.now().isoformat(timespec="seconds")}
+    try:
+        from sklearn.inspection import permutation_importance
+        if len(st):
+            pi = permutation_importance(model, X[~tr], y[~tr], n_repeats=5, random_state=1, scoring="roc_auc")
+            rep["wichtigkeit"] = dict(sorted(((k, round(float(v), 4)) for k, v in zip(FEATURES, pi.importances_mean)),
+                                             key=lambda kv: -kv[1])[:12])
+    except Exception:                                                # noqa: BLE001
+        pass
+    d = os.path.join(cfg.get("ground_dir") or os.path.join(cfg.get("jobs_dir") or "jobs", "_ground"), "rerank")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, f"{name}.pkl"), "wb") as f:
+        pickle.dump({"model": model, "features": FEATURES, "threshold": thr}, f)
+    json.dump(rep, open(os.path.join(d, f"{name}.json"), "w"), ensure_ascii=False, indent=1)
+    t, o = rep["test"] or {}, rep["training_oof"]
+    log(f"Nachprüf-Modell {name}: {len(rows)} Flächen ({int(y.sum())} PV), Schwelle {thr:.2f}. "
+        f"Training (kreuzvalidiert): ab 1 ha gefunden {o['gefunden_ab_1ha']:.0%}, Fehlalarme {o['fehlalarm_anteil']:.0%}, AUC {o.get('auc')}. "
+        + (f"Testteil: ab 1 ha gefunden {t['gefunden_ab_1ha']:.0%}, Fehlalarme {t['fehlalarm_anteil']:.0%} (ohne Modell "
+           f"{t['neg'] / max(t['n'], 1):.0%}), AUC {t.get('auc')}." if t else ""))
+    return rep
+
+
+def load_model(cfg: dict, name: str) -> dict:
+    d = os.path.join(cfg.get("ground_dir") or os.path.join(cfg.get("jobs_dir") or "jobs", "_ground"), "rerank")
+    with open(os.path.join(d, f"{name}.pkl"), "rb") as f:
+        return pickle.load(f)
+
+
+def apply(con, cfg: dict, region: str, month: str, name: str, log=print) -> dict:
+    """scores of the polygons → candidates of the coarse search that overlap them (konfidenz, quellen.nachpruefung)"""
+    m = load_model(cfg, name)
+    rows = con.execute("SELECT idx, feats FROM ground_scan_poly WHERE region = %s AND month = %s AND feats ? 'n_months'",
+                       [region, month]).fetchall()
+    if not rows:
+        raise RuntimeError("Keine Flächen mit Sentinel-2-Merkmalen (erst Schritte polys und s2).")
+    s = m["model"].predict_proba(_matrix([r[1] for r in rows]))[:, 1]
+    with con.transaction():
+        for (idx, _), v in zip(rows, s):
+            con.execute("UPDATE ground_scan_poly SET score = %s, model = %s WHERE region = %s AND month = %s AND idx = %s",
+                        [round(float(v), 4), name, region, month, idx])
+        n = con.execute("""
+          UPDATE freiflaeche f SET konfidenz = x.s, updated_at = now(),
+                 quellen = f.quellen || jsonb_build_object('nachpruefung', jsonb_build_object('modell', %s::text, 'wert', x.s, 'schwelle', %s::real,
+                                                                                              'monat', %s::text))
+          FROM (SELECT f2.id, max(p.score) s FROM freiflaeche f2 JOIN ground_scan_poly p ON p.region = %s AND p.month = %s
+                  AND p.geom && f2.geom_zaun AND ST_Area(ST_Intersection(p.geom, f2.geom_zaun)) > 0.3 * ST_Area(f2.geom_zaun)
+                WHERE f2.region = %s AND f2.herkunft = 'suche' GROUP BY f2.id) x
+          WHERE f.id = x.id""", [name, round(m["threshold"], 3), month, region, month, region]).rowcount
+    keep = int((s >= m["threshold"]).sum())
+    log(f"Nachprüfung {region} {month} mit {name}: {len(s)} Flächen, {keep} über der Schwelle {m['threshold']:.2f}; "
+        f"{n} Kandidaten aktualisiert")
+    return {"flaechen": len(s), "ueber_schwelle": keep, "kandidaten": n}
+
+
+# -- job ---------------------------------------------------------------------------------------------------------------
+
+def run(job, cfg: dict):
+    """job kind 'ground_rerank': params step (polys | s2 | labels | train | apply | all), regions (list) or region, month,
+    model (name for train/apply), chunk (polygons per openEO job)"""
+    p = job.params
+    regs = p.get("regions") or [p.get("region") or cfg.get("ground_pilot")]
+    month = p.get("month") or coarse.last_month()
+    step = p.get("step", "all")
+    name = p.get("model") or f"nachpruefung-{dt.date.today().isoformat()}"
+    con = store.connect(cfg)
+    store.migrate(con)
+    schema(con)
+    out = {}
+    for r in regs:
+        if step in ("polys", "all"):
+            out[f"{r}:flaechen"] = polys(con, cfg, r, month, job.log)
+        if step in ("s2", "all"):
+            s2(con, cfg, r, month, job, int(p.get("chunk") or 150))
+        if step in ("labels", "all", "train"):
+            lab = labels(con, cfg, r, month)
+            job.log(f"Labels {r}: " + ", ".join(f"{k} {v}" for k, v in sorted(lab.items())))
+    if step in ("train", "all") and not p.get("no_train"):
+        rep = train(con, cfg, regs, name, job.log)
+        out["test"] = rep.get("test")
+    if step == "apply":
+        for r in regs:
+            out[r] = apply(con, cfg, r, month, name, job.log)
+    job.counters.update({k: v for k, v in out.items() if isinstance(v, (int, float))})

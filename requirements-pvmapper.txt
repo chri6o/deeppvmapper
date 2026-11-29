@@ -27,3 +27,4 @@ psycopg[binary]>=3.1  # PostGIS: ground-mounted PV (pvmapper/ground), buildings 
 # pytest              # run tests/test_pvmapper.py
 openeo>=0.30           # coarse search for ground-mounted PV on the Copernicus Data Space
 tifffile>=2023.1       # GeoTIFF results without GDAL
+scikit-learn>=1.3     # second check of the coarse search (ground/rerank.py): gradient boosting, CPU
