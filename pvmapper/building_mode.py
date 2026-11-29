@@ -376,7 +376,7 @@ def run(job, cfg: dict):
             check = "ohne"
             if img2 is not None:
                 mask2, _ = postproc.clean(img2, res2[i].mask, prof.resolution_m, clips[i], pp_cfg, prob=res2[i].prob)
-                mask, check = postproc.fuse(mask, mask2, prof.resolution_m)
+                mask, check = postproc.fuse(mask, mask2, prof.resolution_m, bool(cfg.get("cross_check_drop", False)))
             if fp is not None and cfg.get("roof_filter_outside", True):
                 mask, gone = roof_filter(mask, fp, win, img.shape, cfg)
                 if gone:

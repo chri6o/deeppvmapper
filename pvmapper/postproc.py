@@ -277,11 +277,15 @@ def _complete(m, V, B, clip, s, min_px, r_px, pad, px_m2):
     return m | add
 
 
-def fuse(primary: np.ndarray, second: np.ndarray | None, res_m: float) -> tuple[np.ndarray, str]:
+def fuse(primary: np.ndarray, second: np.ndarray | None, res_m: float,
+         drop_unconfirmed: bool = False) -> tuple[np.ndarray, str]:
     """Cross-check with a second aerial image (other year/flight) of the same window.
     - second image shows no PV: keep primary (may be a newer installation), status 'nur_aktuell'
-    - otherwise keep primary fields confirmed by the second image (overlap after 1 m tolerance) and add the
-      matching parts of the second mask (fields cut by glare/shade in one image); unconfirmed fields go."""
+    - otherwise primary fields confirmed by the second image (overlap after 1 m tolerance) are 'confirmed', and the
+      matching parts of the second mask are added (fields cut by glare/shade in one image).
+    Unconfirmed fields are kept by default and only lower the status ('teilweise' / 'nicht_bestaetigt' → not
+    tier 1 in PV-Map): the second image is often older (newer installations) or shifted by more than the
+    tolerance, and dropping them lost real PV (Bonn, Nov 2026). drop_unconfirmed=True restores the old rule."""
     if second is None:
         return primary, "ohne"
     p = primary.astype(bool)
@@ -300,11 +304,14 @@ def fuse(primary: np.ndarray, second: np.ndarray | None, res_m: float) -> tuple[
             out[sl] |= comp
         else:
             dropped += 1
+    confirmed = out.any()
     od = cv2.dilate(out.astype(np.uint8), k).astype(bool)
     for sl, comp, a, _ in _components(q):
         if (comp & od[sl]).any():                      # same field, seen more completely in the second image
             out[sl] |= comp
-    status = "bestaetigt" if out.any() else "nicht_bestaetigt"
-    if out.any() and dropped:
+    status = "bestaetigt" if confirmed else "nicht_bestaetigt"
+    if confirmed and dropped:
         status = "teilweise"
+    if not drop_unconfirmed:
+        out |= p                                       # keep unconfirmed fields; the status carries the doubt
     return out.astype(np.uint8), status

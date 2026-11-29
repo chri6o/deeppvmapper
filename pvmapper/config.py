@@ -46,6 +46,7 @@ DEFAULTS = {
     "neighbor_factor": 0.2,           # segment every patch scoring ≥ this × classification threshold: the classifier misses
                                       # many PV roofs (scores of 0.2–0.3 on obvious arrays), the segmentation decides
     "cross_check": True,              # second aerial image (other year) as cross-check, where the source has one
+    "cross_check_drop": False,        # True: drop fields the second image does not confirm (old rule; lost real PV)
     "postproc": True,                 # mask post-processing (see pvmapper/postproc.py; postproc_* thresholds)
     "roof_filter_outside": True,      # roof search: drop detected areas lying mostly outside the footprint (carport, neighbour, field)
     "roof_min_inside_share": 0.5,     # … share of a detected area that must lie inside the exact footprint

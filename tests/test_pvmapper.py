@@ -451,8 +451,14 @@ def test_fuse_with_second_image():
     a[60:80, 60:80] = 1                                          # only in the first (shadow artefact)
     b = np.zeros_like(a)
     b[10:30, 10:70] = 1                                          # second image sees the whole row
-    out, st = postproc.fuse(a, b, 0.1)
+    out, st = postproc.fuse(a, b, 0.1, drop_unconfirmed=True)
     assert st == "teilweise" and out[10:30, 10:70].all() and not out[60:80, 60:80].any()
+    out, st = postproc.fuse(a, b, 0.1)                           # default: unconfirmed field kept, status lowered
+    assert st == "teilweise" and out[10:30, 10:70].all() and out[60:80, 60:80].all()
+    c = np.zeros_like(a)
+    c[85:95, 0:10] = 1                                           # second image: PV elsewhere only (newer installation)
+    out, st = postproc.fuse(a, c, 0.1)
+    assert st == "nicht_bestaetigt" and out.sum() >= a.sum()
     out, st = postproc.fuse(a, np.zeros_like(a), 0.1)
     assert st == "nur_aktuell" and out.sum() == a.sum()
     assert postproc.fuse(a, None, 0.1)[1] == "ohne"
