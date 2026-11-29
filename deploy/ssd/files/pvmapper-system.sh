@@ -21,4 +21,11 @@ done
 [ "$(psqlc -c "SELECT 1 FROM pg_database WHERE datname='pvmapper_ground'")" = 1 ] || sudo -u postgres createdb -O pvmapper pvmapper_ground
 psqlc -d pvmapper_ground -c "CREATE EXTENSION IF NOT EXISTS postgis"
 id claude >/dev/null 2>&1 && psqlc -c "GRANT pg_read_all_data TO claude" || true
+# the system monitor (/system) may switch the PC off: now, after the running jobs, or at a time
+cat > /etc/sudoers.d/pvmapper-power.new <<'SUDO'
+pvmapper ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/sbin/shutdown -h *, /usr/sbin/shutdown -c
+SUDO
+chmod 440 /etc/sudoers.d/pvmapper-power.new
+if visudo -cqf /etc/sudoers.d/pvmapper-power.new; then mv /etc/sudoers.d/pvmapper-power.new /etc/sudoers.d/pvmapper-power
+else rm -f /etc/sudoers.d/pvmapper-power.new; echo "Warnung: sudo-Regel zum Ausschalten nicht übernommen"; fi
 echo "System: PostGIS und osmium bereit."

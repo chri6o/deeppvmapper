@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PV-Mapper · System</title>
+<style>
+:root { --bg: #f6f7f9; --panel: #fff; --ink: #1d2433; --muted: #667085; --line: #e3e6ec; --navy: #14213d; --accent: #f2b705;
+  --series: #257de0; --ok: #1f7a33; --warn: #b26b00; --bad: #c62828; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+header { display: flex; align-items: center; gap: 18px; padding: 0 16px; height: 52px; background: var(--navy); color: #fff; }
+header a { color: #fff; text-decoration: none; opacity: .85; } header a:hover { opacity: 1; }
+header .brand { font-weight: 700; font-size: 17px; } header .sp { flex: 1; } header .upd { font-size: 12px; opacity: .75; }
+main { padding: 16px; display: grid; gap: 14px; grid-template-columns: repeat(12, 1fr); max-width: 1500px; margin: 0 auto; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.card h2 { margin: 0 0 10px; font-size: 15px; } .card h2 small { font-weight: 400; color: var(--muted); }
+.w12 { grid-column: span 12; } .w8 { grid-column: span 8; } .w6 { grid-column: span 6; } .w4 { grid-column: span 4; }
+@media (max-width: 1000px) { .w8, .w6, .w4 { grid-column: span 12; } }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; }
+.tile { border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px 6px; position: relative; }
+.tile .lbl { font-size: 12px; color: var(--muted); } .tile .val { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.tile .sub { font-size: 11.5px; color: var(--muted); min-height: 16px; }
+.spark { width: 100%; height: 38px; display: block; margin-top: 2px; }
+.spark path.l { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; } .spark path.a { fill: var(--series); opacity: .10; }
+.spark line.x { stroke: var(--ink); stroke-width: 1; opacity: .35; }
+.tip { position: fixed; pointer-events: none; background: #0b1020; color: #fff; font-size: 12px; padding: 4px 7px; border-radius: 5px; z-index: 10; display: none; white-space: nowrap; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; } th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; font-size: 12px; } td.num { font-variant-numeric: tabular-nums; text-align: right; }
+.st { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; } .st.ok { color: var(--ok); } .st.warn { color: var(--warn); } .st.fail { color: var(--bad); }
+.bar { height: 6px; background: #e9edf3; border-radius: 3px; overflow: hidden; margin-top: 4px; } .bar i { display: block; height: 100%; background: var(--series); border-radius: 3px; }
+.lane { margin-bottom: 12px; } .lane h3 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
+.job { padding: 7px 0; border-bottom: 1px dashed var(--line); } .job:last-child { border-bottom: 0; }
+.job .t { display: flex; gap: 8px; align-items: baseline; } .job .t b { font-weight: 600; } .job .t .k { color: var(--muted); font-size: 12px; }
+.job .e { margin-left: auto; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); } .small { font-size: 12px; }
+.pw { display: grid; gap: 8px; } .pw button { font: inherit; padding: 9px 12px; border-radius: 7px; border: 1px solid var(--line); background: #fff; cursor: pointer; text-align: left; }
+.pw button:hover { border-color: #b9c2d0; } .pw button.danger { border-color: #f1b8b8; } .pw button.danger:hover { background: #fff3f3; }
+.pw button b { display: block; } .pw button span { font-size: 12px; color: var(--muted); }
+.pw .row { display: flex; gap: 8px; align-items: center; } .pw input { font: inherit; padding: 8px; border: 1px solid var(--line); border-radius: 7px; width: 110px; }
+.pwstate { padding: 9px 11px; border-radius: 7px; background: #fff7e0; border: 1px solid #f3d27a; margin-bottom: 8px; display: none; }
+.pwstate button { margin-left: 8px; font: inherit; padding: 3px 9px; border-radius: 5px; border: 1px solid #c9a227; background: #fff; cursor: pointer; }
+.msg { font-size: 12.5px; margin-top: 6px; min-height: 18px; } .msg.err { color: var(--bad); }
+.reqbars { width: 100%; height: 70px; display: block; } .reqbars rect { fill: var(--series); } .reqbars rect:hover { opacity: .75; }
+.ideas li { margin-bottom: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <a href="/" title="Zurück zu PV-Mapper">← PV-Mapper</a>
+  <span class="brand">System</span>
+  <span class="sp"></span>
+  <span class="upd" id="upd">lädt …</span>
+</header>
+<main>
+  <section class="card w12">
+    <h2>Auslastung <small>letzte Stunde, alle 5 s</small></h2>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <section class="card w8">
+    <h2>Aufträge <small>laufend und wartend, mit geschätztem Ende</small></h2>
+    <div id="jobs"></div>
+  </section>
+
+  <section class="card w4">
+    <h2>Rechner ausschalten</h2>
+    <div class="pwstate" id="pwstate"></div>
+    <div class="pw">
+      <button class="danger" data-act="now"><b>Sofort</b><span>Laufende Aufträge brechen ab; Freiflächen-Aufträge laufen nach dem Neustart weiter.</span></button>
+      <button data-act="current"><b>Nach dem laufenden Auftrag</b><span id="pw-cur">–</span></button>
+      <button data-act="queue"><b>Wenn alle Aufträge fertig sind</b><span id="pw-q">–</span></button>
+      <div class="row"><input type="time" id="pw-at" value="23:00"><button data-act="at" style="flex:1"><b>Um diese Uhrzeit</b><span>heute bzw. morgen, wenn die Zeit vorbei ist</span></button></div>
+    </div>
+    <div class="msg" id="pw-msg"></div>
+  </section>
+
+  <section class="card w6">
+    <h2>Zustand <small><a href="#" id="h-re">neu prüfen</a></small></h2>
+    <table id="health"><tr><td class="muted">prüft …</td></tr></table>
+  </section>
+
+  <section class="card w6">
+    <h2>Zugriffe auf die Oberfläche <small>letzte Stunde</small></h2>
+    <svg class="reqbars" id="reqbars" viewBox="0 0 600 70" preserveAspectRatio="none" role="img" aria-label="Anfragen je Minute"></svg>
+    <div class="small muted" id="reqsum"></div>
+    <table id="reqlast" style="margin-top:8px"></table>
+  </section>
+</main>
+<div class="tip" id="tip"></div>
+<script src="/static/system.js"></script>
+</body>
+</html>

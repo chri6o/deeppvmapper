@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import time
 
-from fastapi import Body, FastAPI, File, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from shapely import wkt as shp_wkt
@@ -185,6 +185,20 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
     app.state.ground_tick = ground_tick
     app.state.request_tick = request_tick
 
+    from . import sysmon
+    if not os.environ.get("PVMAPPER_NO_SCHEDULER"):
+        sysmon.start(lambda: mgr)
+
+    @app.middleware("http")
+    async def access_log(request, call_next):
+        """requests to the web UI for the system monitor (/system)"""
+        import time as _t
+        t0 = _t.time()
+        resp = await call_next(request)
+        sysmon.record_request(request.client.host if request.client else "?", request.method, request.url.path,
+                              resp.status_code, (_t.time() - t0) * 1000)
+        return resp
+
     @app.middleware("http")
     async def password_gate(request, call_next):
         """optional HTTP basic auth for use in the local network (config: web_password; any user name)"""
@@ -215,6 +229,60 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
             v = int(os.path.getmtime(os.path.join(STATIC, name)))
             html = html.replace(f'"/static/{name}"', f'"/static/{name}?v={v}"')
         return html
+
+    # -- system monitor (/system) -------------------------------------------------------------------------------------
+
+    @app.get("/system", response_class=HTMLResponse)
+    def system_page():
+        with open(os.path.join(STATIC, "system.html"), encoding="utf-8") as f:
+            html = f.read()
+        v = int(os.path.getmtime(os.path.join(STATIC, "system.js")))
+        return html.replace('"/static/system.js"', f'"/static/system.js?v={v}"')
+
+    @app.get("/api/system/stats")
+    def system_stats(minutes: int = 60):
+        mem = sysmon.meminfo()
+        c = cfg()
+        return {"now": int(time.time()), "history": sysmon.history(minutes), "mem": mem, "gpus": sysmon.gpus(),
+                "cpu_temp": sysmon.cpu_temp(), "load": (sysmon._read("/proc/loadavg", "") or "").split()[:3],
+                "cores": os.cpu_count(), "disks": [sysmon.disk(p) for p in sorted({"/", c.get("jobs_dir") or "/"})],
+                "jobs": sysmon.jobs_eta(mgr), "power": sysmon.power_state(mgr), "requests": sysmon.requests_summary(minutes)}
+
+    @app.get("/api/system/health")
+    def system_health(deep: bool = True):
+        return {"checks": sysmon.health(cfg(), mgr, deep)}
+
+    @app.post("/api/system/power")
+    def system_power(request: Request, body: dict = Body(...)):
+        """switch the PC off: now | current (after the running job) | queue (after all queued jobs) | at (HH:MM) | cancel"""
+        import ipaddress
+        ip = request.client.host if request.client else ""
+        try:
+            local = ipaddress.ip_address(ip).is_private or ipaddress.ip_address(ip).is_loopback
+        except ValueError:
+            local = False
+        if not local:
+            raise HTTPException(403, "Ausschalten nur aus dem lokalen Netz.")
+        action = body.get("action")
+        if action != "cancel" and body.get("confirm") != "AUS":
+            raise HTTPException(400, "Bitte bestätigen.")
+        if action == "now":
+            ok, msg = sysmon.poweroff_now()
+        elif action in ("current", "queue"):
+            ok, msg = sysmon.after(mgr, action, ip)
+        elif action == "at":
+            at = str(body.get("at") or "")
+            import re as _re
+            if not _re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
+                raise HTTPException(400, "Uhrzeit als HH:MM")
+            ok, msg = sysmon.schedule(at)
+        elif action == "cancel":
+            ok, msg = sysmon.cancel_all()
+        else:
+            raise HTTPException(400, "action: now, current, queue, at, cancel")
+        if not ok:
+            raise HTTPException(409, msg or "nicht möglich")
+        return {"ok": True, "message": msg, "power": sysmon.power_state(mgr)}
 
     @app.get("/favicon.ico")
     def favicon():
