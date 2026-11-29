@@ -73,6 +73,24 @@ def _hwmon_temp(dev_dir):
     return None
 
 
+_GPU_NAME = {}
+
+
+def _gpu_name(dev):
+    """the product name: sysfs has it for some cards only; else the name PyTorch reports for the first GPU"""
+    if dev in _GPU_NAME:
+        return _GPU_NAME[dev]
+    n = _read(os.path.join(dev, "product_name"))
+    if not n:
+        try:
+            import torch
+            n = torch.cuda.get_device_name(0) if torch.cuda.is_available() else None
+        except Exception:                                          # noqa: BLE001
+            n = None
+    _GPU_NAME[dev] = n or os.path.basename(os.path.dirname(dev))
+    return _GPU_NAME[dev]
+
+
 def gpus() -> list:
     out = []
     for dev in sorted(glob.glob("/sys/class/drm/card[0-9]*/device")):
@@ -86,7 +104,7 @@ def gpus() -> list:
             if v and v.isdigit():
                 pw = round(int(v) / 1e6, 1)
                 break
-        out.append({"name": _read(os.path.join(dev, "product_name")) or os.path.basename(os.path.dirname(dev)),
+        out.append({"name": _gpu_name(dev),
                     "util": int(busy) if busy.isdigit() else None,
                     "vram_used": int(used) if used and used.isdigit() else None,
                     "vram_total": int(total) if total and total.isdigit() else None,
