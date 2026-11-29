@@ -415,8 +415,7 @@ def run(job, cfg: dict):
         return
     con = store.connect(cfg)
     store.migrate(con)
-    pbf = next((os.path.join(base, f) for f in sorted(os.listdir(base)) if f.endswith(".osm.pbf")
-                and f not in ("solar.osm.pbf", "near.osm.pbf", "buildings.osm.pbf")), None)
+    pbf = inventory.region_pbf(base)
     total = {}
     for t in ts:                     # a repeated run of a month replaces that month's untouched candidates in these tiles
         con.execute("DELETE FROM freiflaeche WHERE region = %s AND herkunft = 'suche' AND pruefstatus = 'kandidat' "

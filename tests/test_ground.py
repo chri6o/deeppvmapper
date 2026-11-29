@@ -806,3 +806,10 @@ def test_rerank_review_labels_win(con):
     con.execute("UPDATE freiflaeche SET pruefstatus = 'verworfen' WHERE id = 'ff-pl-s2-1'")
     cfg = {"ground_regions": {"pl-t": {"cc": "PL", "name": "P"}}}
     assert rerank.labels(con, cfg, "pl-t", "2026-09") == {"review:0": 1}
+
+
+def test_region_pbf_is_the_largest_extract(tmp_path):
+    for name, size in [("places.osm.pbf", 50), ("solar.osm.pbf", 10), ("wielkopolskie-261117.osm.pbf", 500), ("power.osm.pbf", 80)]:
+        (tmp_path / name).write_bytes(b"x" * size)
+    assert inv.region_pbf(str(tmp_path)).endswith("wielkopolskie-261117.osm.pbf")
+    assert inv.region_pbf(str(tmp_path / "nichts")) is None

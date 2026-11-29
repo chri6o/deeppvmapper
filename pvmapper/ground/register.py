@@ -279,8 +279,7 @@ def run(job, cfg: dict):
     d = inventory.workdir(cfg, key)
     con = store.connect(cfg)
     store.migrate(con)
-    pbf = next((os.path.join(d, f) for f in sorted(os.listdir(d)) if f.endswith(".osm.pbf")
-                and f not in ("solar.osm.pbf", "near.osm.pbf", "buildings.osm.pbf", "places.osm.pbf")), None)
+    pbf = inventory.region_pbf(d)
     out: dict = {"region": key}
     if reg.get("register") == "mioze":
         r = requests.get(MIOZE_URL, headers={"User-Agent": UA}, timeout=180)

@@ -43,6 +43,14 @@ def regions(cfg: dict) -> dict:
     return {**REGIONS, **(cfg.get("ground_regions") or {})}
 
 
+def region_pbf(base: str) -> str | None:
+    """the Geofabrik extract of the region: the largest .osm.pbf in the folder (the others are small derived extracts:
+    solar, near, buildings, places, power …; a name list missed 'places.osm.pbf' and the coarse search then looked for
+    buildings in the place names)"""
+    fs = [os.path.join(base, f) for f in os.listdir(base) if f.endswith(".osm.pbf")] if os.path.isdir(base) else []
+    return max(fs, key=os.path.getsize) if fs else None
+
+
 def workdir(cfg: dict, region: str) -> str:
     d = os.path.join(cfg.get("ground_dir") or os.path.join(cfg.get("jobs_dir") or "jobs", "_ground"), region)
     os.makedirs(d, exist_ok=True)

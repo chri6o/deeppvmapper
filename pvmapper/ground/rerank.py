@@ -121,8 +121,7 @@ def polys(con, cfg: dict, region: str, month: str, log=print) -> int:
     if not tifs:
         raise RuntimeError(f"Keine Rasterdateien der Grobsuche {region} {month} (erst ground_scan).")
     base = inventory.workdir(cfg, region)
-    pbf = next((os.path.join(base, f) for f in sorted(os.listdir(base)) if f.endswith(".osm.pbf")
-                and f not in ("solar.osm.pbf", "near.osm.pbf", "buildings.osm.pbf", "power.osm.pbf")), None)
+    pbf = inventory.region_pbf(base)
     subs, lines = power_lines(pbf, os.path.join(base, "rerank")) if pbf else ([], [])
     st, lt = (STRtree(subs) if subs else None), (STRtree(lines) if lines else None)
     min_m2 = float(cfg.get("ground_min_ha", 0.5)) * 1e4
