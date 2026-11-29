@@ -134,3 +134,34 @@ Datenquelle „PV-Mapper Freiflächen“, unter Datenquellen ein- und ausblendba
    `claude` ohne Passwort und ohne allgemeines sudo, nur Schlüssel aus dem Heimnetz; erlaubt sind per sudo nur `pvmapper-update` und der
    Neustart des Dienstes.
 5. **PostGIS auf dem PC** – entschieden 18.11.2026: kommt mit `pvmapper-update`.
+
+## Trainingsprogramm (Stand 29.11.2026, Entscheidung Christoph)
+
+Anlass: In Wielkopolskie lieferte die Grobsuche (Eurac-Modell, ohne eigenes Training) 1.492 Verdachtsflächen. Von 57 geprüften waren
+19 echt: Fehlalarme sind das Hauptproblem, nicht das Finden. Das MaStR enthält Freiflächenanlagen in Deutschland lückenlos (Art 852, mit
+Koordinaten); daraus entstehen Positive **und** Negative ohne Handarbeit.
+
+**Entscheidungen:** Trainingsregionen ganz Ostdeutschland (Brandenburg, Sachsen-Anhalt, Mecklenburg-Vorpommern, Sachsen, Thüringen;
+etwa 2.500 openEO-Credits). Zuerst das Nachprüf-Modell (Stufen 1, 2, 5, 6); eigenes Sentinel-Pixelmodell (Stufe 3) und
+Luftbild-Segmentierung (Stufe 4) danach je nach Ergebnis.
+
+1. **Labels in Deutschland.** Grobsuche in den fünf Ländern (gleicher Ablauf wie Polen, Fenster der letzten 12 Monate). MaStR-Einheiten
+   Art 852, in Betrieb, Inbetriebnahme vor dem Bildfenster, den Flächen zuordnen (OSM, TZ-SAM, Suche; ≤ 100 m bzw. in der Fläche).
+   - positiv: Fläche mit zugeordneter Einheit; negativ: Verdachtsfläche ohne Einheit im Umkreis von 300 m und ohne OSM/TZ-SAM-Fläche.
+   - nicht verwendet: Einheiten „in Planung“ oder mit Inbetriebnahme im Bildfenster (Baustellen), Flächen mit Gebäudeanteil > 20 %.
+   - Stichprobe von 50 „Negativen“ von Hand: hält „lückenlos“? (Agri-PV, als Dach gemeldete Anlagen, Baustellen, Gewächshäuser).
+     Liegt der Anteil echter PV darunter über 10 %, werden die Negativregeln enger (Umkreis, Baujahr), bevor trainiert wird.
+2. **Nachprüf-Modell.** Gradient Boosting (LightGBM, CPU) je Verdachtsfläche. Merkmale, die openEO ohnehin liefert oder lokal anfallen:
+   Sentinel-2-Median (Bänder, PV- und Gebäudeindizes), Sentinel-1 VV/VH, Fläche, Rechteckigkeit, Kompaktheit, Ausrichtung der Kanten,
+   WorldCover-Anteile, Abstand zu Umspannwerk und Hochspannungsleitung (OSM `power=substation`/`line`), NDVI-Einbruch der Zeitreihe,
+   Wahrscheinlichkeit des Eurac-Modells. Test räumlich zurückgehalten (10-km-Blöcke, 20 %), Schwelle so, dass ≥ 90 % der Anlagen ab 1 ha
+   bleiben. Ergebnis je Fläche: `konfidenz` (0–1) und Rang in der Prüfliste.
+3. **Lücken der Suche** (danach): MaStR-Anlagen ohne Verdachtsfläche nach Typ, Größe und Baujahr auswerten (vertikale Agri-PV, Tracker,
+   Floating, klein). Nur wenn sie mehr als 10 % der Anlagen ab 1 ha ausmachen: eigenes Pixelmodell (ONNX in openEO) als Ersatz für Eurac.
+4. **Luftbild-Segmentierung** (danach): Zaun und Modulfläche, trainiert an Orthofotos Brandenburg (20 cm, offen) mit OSM- und
+   MaStR-Flächen. In Polen nur Ausschnitte um Kandidaten; vorher Nutzungsbedingungen Geoportal/GUGiK prüfen (kein Massenabruf).
+5. **Leistung.** MWp/ha je Baujahresklasse und Typ aus den deutschen MaStR-Paaren (vorhandene Kalibrierung mit Schutzregeln,
+   `register.calibrate`), DC → AC für Polen (dort Register in AC).
+6. **Abnahme in Polen.** Die 58 geprüften Fälle aus Wielkopolskie plus eine neue Stichprobe von 100 Verdachtsflächen nach dem
+   Nachprüf-Modell; MIOZE-Summen je Ort als Plausibilität. Ziel: ≥ 90 % gefunden ab 1 ha, < 30 % Fehlalarme. Erst danach weitere
+   Woiwodschaften.
