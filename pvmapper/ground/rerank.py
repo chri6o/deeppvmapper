@@ -80,7 +80,8 @@ def shape_features(g_wgs) -> dict:
 def power_lines(pbf: str, d: str) -> tuple[list, list]:
     """OSM substations (points/areas) and lines of the transmission and distribution grid (≥ 20 kV where tagged)"""
     os.makedirs(d, exist_ok=True)
-    out_pbf, out_js = os.path.join(d, "power.osm.pbf"), os.path.join(d, "power.geojsonseq")
+    tag = os.path.basename(pbf).replace(".osm.pbf", "")               # cache per source extract
+    out_pbf, out_js = os.path.join(d, f"power-{tag}.osm.pbf"), os.path.join(d, f"power-{tag}.geojsonseq")
     if not os.path.exists(out_js):
         inventory.osmium("tags-filter", pbf, "nwr/power=substation,line,minor_line", "-o", out_pbf, "--overwrite")
         inventory.osmium("export", out_pbf, "-f", "geojsonseq", "-a", "type,id", "-o", out_js, "--overwrite")
