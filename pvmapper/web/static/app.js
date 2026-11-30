@@ -171,8 +171,13 @@ async function loadGround(fit, keepView) {
 }
 function groundOrtho() {
   if (currentTab() !== "ground") return;
+  // the source that covers the map centre (by priority); in Germany each state has its own (the first DE source by priority
+  // was NRW, so Brandenburg and Saxony-Anhalt showed no imagery)
   const cc = (S.gRegions?.regions?.[$("#g-region").value] || {}).cc;
-  const src = S.sources.filter((s) => s.country === cc).sort((a, b) => a.priority - b.priority)[0];
+  const c = map.getCenter();
+  const inBox = (s) => !s.bbox || (c.lng >= s.bbox[0] && c.lat >= s.bbox[1] && c.lng <= s.bbox[2] && c.lat <= s.bbox[3]);
+  const cands = S.sources.filter((s) => s.country === cc && s.enabled !== false).sort((a, b) => a.priority - b.priority);
+  const src = cands.find(inBox) || cands[0];
   if ($("#g-ortho").checked && src) { if (S.srcLayer?.srcId !== src.id) { showSource(src.id); if (S.srcLayer) S.srcLayer.srcId = src.id; } }
   else if (!$("#g-ortho").checked && S.srcLayer) { map.removeLayer(S.srcLayer); layerCtl.removeLayer(S.srcLayer); S.srcLayer = null; }
 }
@@ -233,6 +238,7 @@ async function initGround() {
     ["#g-region", "#g-filter", "#g-status"].forEach((q) => $(q).onchange = () => loadGround(q === "#g-region"));
     $("#g-next").onclick = groundNext;
     $("#g-ortho").onchange = groundOrtho;
+    map.on("moveend", groundOrtho);                     // another state's imagery when the view moves across a border
     $("#g-reload").onclick = () => loadGround(false);
     const start = async (kind, params) => {
       try { const j = await api("/api/jobs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, params }) });
