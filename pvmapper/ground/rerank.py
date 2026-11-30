@@ -281,7 +281,7 @@ def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 80) -> int:
                 job.step()
                 continue
             fc = geometries(g)
-            bj = coarse.retry(lambda: history.build(conn, fc, start, end, "geojson").create_job(
+            bj = coarse.retry(lambda: build(conn, fc, start, end).create_job(
                 title=f"pvmapper Nachprüfung {region} {key(g)}", out_format="JSON"), job, "Auftrag anlegen")
             coarse.retry(bj.start, job, "Auftrag starten")
             pending[key(g)] = (bj, g, depth, f)
@@ -312,6 +312,26 @@ def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 80) -> int:
                 done += 1
                 job.step()
     return done
+
+
+def extent(fc: dict) -> dict:
+    """load extent: the union of the bounding boxes of polygon and ring (EPSG:4326, a few metres larger). Passing the
+    features themselves made the backend union rings that share edges with their neighbours' rings → 'topology exception
+    … intersection between two polygons'; boxes are unioned here, robustly, and only data under them is read."""
+    from shapely.geometry import box, mapping as _mapping
+    from shapely.ops import unary_union
+    u = unary_union([box(*shape(f["geometry"]).buffer(5e-5).bounds) for f in fc["features"]])
+    return {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {}, "geometry": _mapping(u)}]}
+
+
+def build(conn, fc: dict, start: str, end: str):
+    """monthly band medians (SCL-masked) of every feature of fc, read only within `extent(fc)`"""
+    s2c = conn.load_collection("SENTINEL2_L2A", spatial_extent=extent(fc), temporal_extent=[start, end],
+                               bands=history.BANDS + ["SCL"], max_cloud_cover=80)
+    scl = s2c.band("SCL")
+    bad = (scl == 3) | (scl == 8) | (scl == 9) | (scl == 10) | (scl == 11) | (scl == 0) | (scl == 1)
+    m = s2c.filter_bands(history.BANDS).mask(bad).aggregate_temporal_period("month", reducer="median")
+    return m.aggregate_spatial(geometries=fc, reducer="mean")
 
 
 def _store_group(con, region, month, group, path, win):

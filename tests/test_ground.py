@@ -858,7 +858,7 @@ def test_rerank_s2_jobs_split_on_error_and_store(con, tmp_path, monkeypatch):
     class Cube:
         def __init__(self, fc): self.n = len(fc["features"])
         def create_job(self, **kw): calls.append(self.n); return BJ(self.n)
-    monkeypatch.setattr(gh, "build", lambda conn, fc, s, e, x: Cube(fc))
+    monkeypatch.setattr(rerank, "build", lambda conn, fc, s, e: Cube(fc))
     monkeypatch.setattr(gc, "connect", lambda cfg, log=None: object())
     monkeypatch.setattr(rerank.time, "sleep", lambda s: None)
     logs = []
@@ -900,3 +900,12 @@ def test_rerank_polygon_on_tile_border_counts_once():
     x0, y0 = (int(v) * 1000 for v in ts[0]["id"][1:].split("N"))
     g = geo.reproject(box(x0 + 500, y0 + 500, x0 + 900, y0 + 900), "EPSG:3035", "EPSG:4326")
     assert sum(rerank.in_core(g, t["id"], 20) for t in ts) == 1
+
+
+def test_rerank_extent_is_union_of_boxes():
+    from shapely.geometry import shape
+    from pvmapper.ground import rerank
+    fc = rerank.geometries([(str(i), sq(13 + i * 0.003, 52.3, 150)) for i in range(3)])
+    ex = rerank.extent(fc)
+    g = shape(ex["features"][0]["geometry"])
+    assert len(ex["features"]) == 1 and g.is_valid and all(g.contains(shape(f["geometry"])) for f in fc["features"])
