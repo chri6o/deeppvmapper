@@ -224,11 +224,22 @@ def geometries(items: list[tuple[str, object]], tol_m: float = 5, inner_m: float
         m = geo.reproject(g, "EPSG:4326", "EPSG:3035")
         polys.append((fid, clean(m.simplify(tol_m, preserve_topology=True)) or clean(m.convex_hull)))
     keep_out = shapely.set_precision(shapely.union_all([x.buffer(inner_m, 4) for _, x in polys], grid_size=G), G)
-    feats = []
+    feats, taken = [], None
     for fid, x in polys:
         r = clean(shapely.difference(clean(x.buffer(outer_m, 4)), keep_out, grid_size=G))
         r = clean(r.simplify(tol_m)) if r is not None else None
-        r = r or x.centroid.buffer(10, 4)
+        if r is not None:                         # simplifying may cross into the keep-out zone again: cut once more
+            r = clean(shapely.difference(r, keep_out, grid_size=G))
+        if r is not None and taken is not None:   # rings must not overlap each other either (backend: topology exception)
+            r = clean(shapely.difference(r, taken, grid_size=G))
+        if r is None:                             # boxed in by neighbours: a small square well outside, as a stand-in
+            from shapely.geometry import box as _box
+            b = x.bounds
+            r = _box(b[2] + outer_m, b[3] + outer_m, b[2] + outer_m + 20, b[3] + outer_m + 20)
+            if r.intersects(keep_out) or (taken is not None and r.intersects(taken)):
+                r = _box(b[0] - outer_m - 20, b[1] - outer_m - 20, b[0] - outer_m, b[1] - outer_m)
+        t = r.buffer(2, 4)
+        taken = t if taken is None else shapely.set_precision(shapely.union(taken, t, grid_size=G), G)
         for teil, y in (("flaeche", x), ("ring", r)):
             w = shapely.set_precision(geo.reproject(y, "EPSG:3035", "EPSG:4326"), 1e-7)
             feats.append({"type": "Feature", "properties": {"fid": fid, "teil": teil},
