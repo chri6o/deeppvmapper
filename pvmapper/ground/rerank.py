@@ -226,7 +226,7 @@ def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 40) -> int:
     os.makedirs(d, exist_ok=True)
     job.log(f"Sentinel-2-Merkmale für {len(items)} Flächen in {len(groups)} openEO-Aufträgen ({start} – {end} und Vorjahr)")
     conn = coarse.connect(cfg, job.log)
-    par = max(1, min(int(cfg.get("ground_openeo_parallel", 2)), 2))
+    par = max(1, min(int(cfg.get("ground_openeo_parallel", 2)), 2) // 2)   # two openEO jobs per group (window, year before)
     queue, pending, done = list(range(len(groups))), {}, 0
     job.total, job.done = len(groups), 0
 
