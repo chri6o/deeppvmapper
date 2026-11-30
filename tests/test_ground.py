@@ -829,3 +829,45 @@ def test_rerank_geometries_small_enough():
     fc = rerank.geometries(items)
     assert len(fc["features"]) == 80 and len(json.dumps(fc)) < 400_000
     assert fc["features"][0]["properties"] == {"fid": "0", "teil": "flaeche"}
+
+
+def test_rerank_s2_jobs_split_on_error_and_store(con, tmp_path, monkeypatch):
+    """openEO mocked: the first job of 4 polygons fails → split in two halves, both succeed; features land per polygon"""
+    from shapely.geometry import MultiPolygon
+    from pvmapper.ground import coarse as gc, history as gh, rerank
+    rerank.schema(con)
+    for i in range(4):
+        g = sq(13 + i * 0.01, 52.3, 120)
+        con.execute("INSERT INTO ground_scan_poly (region, month, idx, geom, area_m2, split) VALUES ('de-t', '2026-09', %s, "
+                    "ST_Multi(ST_SetSRID(ST_GeomFromWKB(decode(%s,'hex')),4326)), 14400, 'train')", [i, MultiPolygon([g]).wkb_hex])
+    calls = []
+
+    class Asset:
+        def __init__(self, n): self.name, self.n = "r.json", n
+        def download(self, path):
+            per = [[600, 700, 650, 900, 1500, 1200] if k % 2 == 0 else [400, 700, 500, 3500, 2200, 1300] for k in range(self.n)]
+            json.dump({"2026-07-01T00:00:00Z": per, "2026-08-01T00:00:00Z": per}, open(path, "w"))
+
+    class BJ:
+        def __init__(self, n): self.n, self.fail = n, n == 8               # first job: 4 polygons + 4 rings
+        def start(self): pass
+        def status(self): return "error" if self.fail else "finished"
+        def logs(self, level=None): return [{"message": "boom"}]
+        def get_results(self): return type("R", (), {"get_assets": lambda s: [Asset(self.n)]})()
+
+    class Cube:
+        def __init__(self, fc): self.n = len(fc["features"])
+        def create_job(self, **kw): calls.append(self.n); return BJ(self.n)
+    monkeypatch.setattr(gh, "build", lambda conn, fc, s, e, x: Cube(fc))
+    monkeypatch.setattr(gc, "connect", lambda cfg, log=None: object())
+    monkeypatch.setattr(rerank.time, "sleep", lambda s: None)
+    logs = []
+    job = type("J", (), {"log": lambda s, m: logs.append(m), "check_cancel": lambda s: None, "step": lambda s, **k: None,
+                         "total": 0, "done": 0})()
+    cfg = {"ground_dir": str(tmp_path), "ground_scan_months": 3, "ground_openeo_poll_s": 0}
+    monkeypatch.setattr(inv, "workdir", lambda c, r: str(tmp_path))
+    assert rerank.s2(con, cfg, "de-t", "2026-09", job) == 2
+    assert calls == [8, 4, 4] and any("geteilt" in m and "boom" in m for m in logs)
+    f = con.execute("SELECT feats FROM ground_scan_poly WHERE idx = 3").fetchone()[0]
+    assert f["n_months"] == 2 and f["d_ndvi"] > 0.3
+    assert rerank.s2(con, cfg, "de-t", "2026-09", job) == 0              # all done: nothing to do

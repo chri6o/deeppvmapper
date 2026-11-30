@@ -7,8 +7,9 @@ of a scan with a small gradient-boosting model:
    same kind of geometry it later scores), with shape and context features (WorldCover shares, building share, distance to
    substations and high-voltage lines from the OSM extract).
 2. `s2`: Sentinel-2 features per polygon and a ring around it via openEO (only the polygons are read, `extent=geojson`):
-   monthly medians of the scan window and the same months one year earlier → NDVI, brightness and SWIR contrast to the
-   surroundings, NDVI change against the year before.
+   monthly medians of the scan window → NDVI, brightness and SWIR contrast to the surroundings, NDVI spread over the months.
+   (The year before was dropped on 30.11.2026: a second job per group halved the speed, and it separates new from old plants,
+   not PV from look-alikes.)
 3. Labels: Germany from the MaStR (units on open land are complete there): a polygon with a unit in operation before the window
    inside or ≤ 100 m → 1; no unit ≤ 300 m and no known plant → 0; anything else (construction, later units) is left out.
    Poland: the polygons that overlap a plant checked by hand (confirmed → 1, rejected → 0).
@@ -36,7 +37,7 @@ from . import coarse, history, inventory, store
 FEATURES_SHAPE = ["log_ha", "rect", "compact", "elong", "holes", "orient", "bld_share"]
 WC_KEYS = ["acker", "gras", "baum", "strauch", "bebaut", "kahl", "wasser", "feucht"]
 FEATURES_CTX = [f"wc_{k}" for k in WC_KEYS] + ["log_d_sub", "log_d_line"]
-FEATURES_S2 = ["ndvi", "ndvi_ring", "d_ndvi", "d_bright", "d_swir", "blue_nir", "ndvi_std", "d_ndvi_prev", "n_months"]
+FEATURES_S2 = ["ndvi", "ndvi_ring", "d_ndvi", "d_bright", "d_swir", "blue_nir", "ndvi_std", "n_months"]
 FEATURES = FEATURES_SHAPE + FEATURES_CTX + FEATURES_S2
 UNIT_IN_M, UNIT_NEAR_M = 100, 300
 TARGET_RECALL = 0.9
@@ -209,76 +210,76 @@ def geometries(items: list[tuple[str, object]], tol_m: float = 5) -> dict:
     return {"type": "FeatureCollection", "features": feats}
 
 
-def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 40) -> int:
-    """openEO: monthly band medians of every polygon and its ring, scan window and the same months a year before"""
+def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 80) -> int:
+    """openEO: monthly band medians of every polygon and its ring in the scan window. One job per group, two groups at a time
+    (CDSE limit); results are stored under a key of the group's polygon ids, so a resumed run never mixes up groups; a group
+    that fails is split in two and tried again (once per half)."""
+    import hashlib
     start, end = coarse.window(month, int(cfg.get("ground_scan_months", 3)))
-    p_start = (dt.date.fromisoformat(start) - dt.timedelta(days=365)).replace(day=1).isoformat()
-    p_end = (dt.date.fromisoformat(end) - dt.timedelta(days=365)).replace(day=1).isoformat()
-    win, prev = _months(start, end), _months(p_start, p_end)
+    win = _months(start, end)
     rows = con.execute("SELECT idx, ST_AsBinary(geom) FROM ground_scan_poly WHERE region = %s AND month = %s "
                        "AND NOT feats ? 'n_months' ORDER BY idx", [region, month]).fetchall()
     items = [(str(i), wkb.loads(bytes(g))) for i, g in rows]
     if not items:
         job.log("Sentinel-2-Merkmale: nichts zu tun")
         return 0
-    groups = history.spatial_groups(items, 1000, chunk)
     d = os.path.join(inventory.workdir(cfg, region), "rerank", f"s2-{month}")
     os.makedirs(d, exist_ok=True)
-    job.log(f"Sentinel-2-Merkmale für {len(items)} Flächen in {len(groups)} openEO-Aufträgen ({start} – {end} und Vorjahr)")
+    key = lambda g: hashlib.md5(",".join(i for i, _ in g).encode()).hexdigest()[:12]     # noqa: E731
+    queue = [(g, 0) for g in history.spatial_groups(items, 1000, chunk)]
+    job.log(f"Sentinel-2-Merkmale für {len(items)} Flächen in {len(queue)} openEO-Aufträgen ({start} – {end})")
     conn = coarse.connect(cfg, job.log)
-    par = max(1, min(int(cfg.get("ground_openeo_parallel", 2)), 2) // 2)   # two openEO jobs per group (window, year before)
-    queue, pending, done = list(range(len(groups))), {}, 0
-    job.total, job.done = len(groups), 0
-
-    def build(fc):                         # two windows as one job: the window, and the same months one year before
-        cur = history.build(conn, fc, start, end, "geojson")
-        old = history.build(conn, fc, p_start, p_end, "geojson")
-        return cur, old
+    par = max(1, min(int(cfg.get("ground_openeo_parallel", 2)), 2))
+    pending, done = {}, 0
+    job.total, job.done = len(queue), 0
     while queue or pending:
         job.check_cancel()
         while queue and len(pending) < par:
-            i = queue.pop(0)
-            if all(os.path.exists(os.path.join(d, f"teil{i}-{w}.json")) for w in ("cur", "old")):
-                _store_group(con, region, month, groups[i], d, i, win, prev)
+            g, depth = queue.pop(0)
+            f = os.path.join(d, f"g-{key(g)}.json")
+            if os.path.exists(f):
+                _store_group(con, region, month, g, f, win)
                 job.step()
                 continue
-            fc = geometries(groups[i])
-            jobs = {}
-            for w, cube in zip(("cur", "old"), build(fc)):
-                bj = coarse.retry(lambda: cube.create_job(title=f"pvmapper Nachprüfung {region} {i} {w}", out_format="JSON"),
-                                  job, "Auftrag anlegen")
-                coarse.retry(bj.start, job, "Auftrag starten")
-                jobs[w] = bj
-            pending[i] = jobs
+            fc = geometries(g)
+            bj = coarse.retry(lambda: history.build(conn, fc, start, end, "geojson").create_job(
+                title=f"pvmapper Nachprüfung {region} {key(g)}", out_format="JSON"), job, "Auftrag anlegen")
+            coarse.retry(bj.start, job, "Auftrag starten")
+            pending[key(g)] = (bj, g, depth, f)
             time.sleep(6)
         time.sleep(float(cfg.get("ground_openeo_poll_s", 30)))
-        for i, jobs in list(pending.items()):
-            states = {w: coarse.retry(bj.status, job, f"Status Teil {i + 1}") for w, bj in jobs.items()}
-            if any(s in ("error", "canceled") for s in states.values()):
-                job.log(f"Teil {i + 1}: openEO-Auftrag {states}")
-                pending.pop(i)
-                job.step(fehler=1)
-                continue
-            if all(s == "finished" for s in states.values()):
-                for w, bj in jobs.items():
-                    assets = coarse.retry(lambda: bj.get_results().get_assets(), job, f"Ergebnis Teil {i + 1}")
-                    a = next((x for x in assets if x.name.endswith(".json")), assets[0])
-                    coarse.retry(lambda: a.download(os.path.join(d, f"teil{i}-{w}.json")), job, f"Download Teil {i + 1}")
-                _store_group(con, region, month, groups[i], d, i, win, prev)
-                pending.pop(i)
+        for k, (bj, g, depth, f) in list(pending.items()):
+            st = coarse.retry(bj.status, job, f"Status {k}")
+            if st in ("error", "canceled"):
+                pending.pop(k)
+                try:
+                    msg = "; ".join(str(x.get("message", ""))[:160] for x in bj.logs(level="error")[:2])
+                except Exception:                                    # noqa: BLE001
+                    msg = ""
+                if depth < 2 and len(g) > 1:
+                    h = len(g) // 2
+                    queue += [(g[:h], depth + 1), (g[h:], depth + 1)]
+                    job.total += 1
+                    job.log(f"Auftrag {k} ({len(g)} Flächen): {st} – geteilt, neuer Versuch. {msg}")
+                else:
+                    job.log(f"Auftrag {k} ({len(g)} Flächen): {st}, aufgegeben. {msg}")
+                    job.step(fehler=1)
+            elif st == "finished":
+                assets = coarse.retry(lambda: bj.get_results().get_assets(), job, f"Ergebnis {k}")
+                a = next((x for x in assets if x.name.endswith(".json")), assets[0])
+                coarse.retry(lambda: a.download(f), job, f"Download {k}")
+                _store_group(con, region, month, g, f, win)
+                pending.pop(k)
                 done += 1
                 job.step()
     return done
 
 
-def _store_group(con, region, month, group, d, i, win, prev):
-    cur = history.parse_result(open(os.path.join(d, f"teil{i}-cur.json")).read(), 2 * len(group))
-    old = history.parse_result(open(os.path.join(d, f"teil{i}-old.json")).read(), 2 * len(group))
+def _store_group(con, region, month, group, path, win):
+    res = history.parse_result(open(path).read(), 2 * len(group))
     for k, (idx, _) in enumerate(group):
-        f = {**cur[2 * k], **old[2 * k]}
-        r = {**cur[2 * k + 1], **old[2 * k + 1]}
         con.execute("UPDATE ground_scan_poly SET feats = feats || %s::jsonb WHERE region = %s AND month = %s AND idx = %s",
-                    [json.dumps(s2_features(f, r, win, prev)), region, month, int(idx)])
+                    [json.dumps(s2_features(res[2 * k], res[2 * k + 1], win, [])), region, month, int(idx)])
 
 
 # -- labels ------------------------------------------------------------------------------------------------------------
@@ -420,7 +421,7 @@ def apply(con, cfg: dict, region: str, month: str, name: str, log=print) -> dict
 
 def run(job, cfg: dict):
     """job kind 'ground_rerank': params step (polys | s2 | labels | train | apply | all), regions (list) or region, month,
-    model (name for train/apply), chunk (polygons per openEO job, default 40)"""
+    model (name for train/apply), chunk (polygons per openEO job, default 80)"""
     p = job.params
     regs = p.get("regions") or [p.get("region") or cfg.get("ground_pilot")]
     month = p.get("month") or coarse.last_month()
@@ -434,7 +435,7 @@ def run(job, cfg: dict):
         if step in ("polys", "all"):
             out[f"{r}:flaechen"] = polys(con, cfg, r, month, job.log)
         if step in ("s2", "all"):
-            s2(con, cfg, r, month, job, int(p.get("chunk") or 40))
+            s2(con, cfg, r, month, job, int(p.get("chunk") or 80))
         if step in ("labels", "all", "train"):
             lab = labels(con, cfg, r, month)
             job.log(f"Labels {r}: " + ", ".join(f"{k} {v}" for k, v in sorted(lab.items())))
