@@ -89,6 +89,10 @@ function groundPopup(p) {
     `${q.osm_leistung_kwp ? "<br>Leistung laut OSM: " + fmt(q.osm_leistung_kwp / 1000, 1) + " MWp (nur Gegencheck)" : ""}` +
     `${q.tzsam_kwp_schaetzung ? "<br>TZ-SAM-Schätzung: " + fmt(q.tzsam_kwp_schaetzung / 1000, 1) + " MW" : ""}` +
     `${months ? "<br>als PV erkannt (Sentinel-2): " + months : ""}${wc ? "<br>WorldCover 2021: " + wc : ""}` +
+    `${p.mastr ? `<div class="gmastr"><b>MaStR:</b> ${p.mastr.n} Freiflächeneinheit${p.mastr.n > 1 ? "en" : ""}, ${fmt(p.mastr.kw / 1000, 1)} MWp, ` +
+      `in Betrieb ${esc((p.mastr.von || "").slice(0, 7))}${p.mastr.bis && p.mastr.bis !== p.mastr.von ? "–" + esc(p.mastr.bis.slice(0, 7)) : ""}, ` +
+      `${p.mastr.abstand_m ? fmt(p.mastr.abstand_m) + " m entfernt" : "in der Fläche"}` +
+      `${(p.mastr.bis || "") >= "2024" ? `<br><span class="warn">Anlage ist neuer als manches Luftbild: fehlen die Module im Bild, „Kein Luftbild“ (L) statt „keine PV“.</span>` : ""}</div>` : ""}` +
     `${osmLinks ? "<br>OSM: " + osmLinks : ""}${(q.tzsam || []).length ? "<br>TZ-SAM: " + esc(q.tzsam.join(", ")) + " (CC BY-NC)" : ""}` +
     (q.osm_name ? `<br><span class="muted">${esc(p.id)}</span>` : "") + groundReviewHtml(p);
 }

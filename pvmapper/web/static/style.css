@@ -196,3 +196,5 @@ header a.sysl:hover { opacity: 1; }
 .g-review .gbtn.wait { border-color: #e2bf62; color: #7a5600; } .g-review .gbtn.wait:hover { background: #e2a400; color: #fff; }
 .g-review .gbtn.reset { border-color: var(--line); padding: 1px 6px; }
 .g-review .glast { font-size: 11px; }
+.gmastr { margin: 6px 0; padding: 5px 7px; background: #eef3fb; border-radius: 5px; font-size: 12px; }
+.gmastr .warn { color: #8a5a00; }

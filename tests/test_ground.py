@@ -926,8 +926,10 @@ def test_mastr_auto_confirm_candidates(con):
     assert st == {"ff-de-s2-a": "gegenprobe_bestaetigt", "ff-de-s2-b": "kandidat", "ff-de-s2-c": "verworfen"}
     h = con.execute("SELECT historie FROM freiflaeche WHERE id = 'ff-de-s2-a'").fetchone()[0]
     assert h[-1]["von"] == "mastr" and h[-1]["zeit"]
-    ohne = store.features(con, "NOT " + greg.NEAR_SQL.format(date=""))
+    ohne = store.features(con, "NOT " + greg.NEAR_SQL.format(m=100, date=""))
     assert ohne["features"] == []                                         # all three have a unit nearby
+    near = greg.nearest_units(con, ["ff-de-s2-a", "ff-de-s2-b"])
+    assert near["ff-de-s2-a"]["n"] == 1 and near["ff-de-s2-a"]["abstand_m"] == 0 and near["ff-de-s2-b"]["von"] == "2026-11-01"
 
 
 def test_review_no_image_sets_aside_and_reset_clears(con):

@@ -11,7 +11,7 @@ of a scan with a small gradient-boosting model:
    (The year before was dropped on 30.11.2026: a second job per group halved the speed, and it separates new from old plants,
    not PV from look-alikes.)
 3. Labels: Germany from the MaStR (units on open land are complete there): a polygon with a unit in operation before the window
-   inside or ≤ 100 m → 1; no unit ≤ 300 m and no known plant → 0; anything else (construction, later units) is left out.
+   inside or ≤ 20 m → 1; no unit ≤ 300 m and no known plant → 0; anything else (construction, later units) is left out.
    Poland: the polygons that overlap a plant checked by hand (confirmed → 1, rejected → 0).
 4. `train`: HistGradientBoosting on the German labels; test = spatial hold-out (10-km blocks, `inventory.split_of`); threshold
    from out-of-fold scores so that ≥ 90 % of the plants from 1 ha are kept. Model and report under <ground_dir>/rerank/.
@@ -39,7 +39,7 @@ WC_KEYS = ["acker", "gras", "baum", "strauch", "bebaut", "kahl", "wasser", "feuc
 FEATURES_CTX = [f"wc_{k}" for k in WC_KEYS] + ["log_d_sub", "log_d_line"]
 FEATURES_S2 = ["ndvi", "ndvi_ring", "d_ndvi", "d_bright", "d_swir", "blue_nir", "ndvi_std", "n_months"]
 FEATURES = FEATURES_SHAPE + FEATURES_CTX + FEATURES_S2
-UNIT_IN_M, UNIT_NEAR_M = 100, 300
+UNIT_IN_M, UNIT_NEAR_M = 20, 300     # 20–100 m was half wrong by hand review (BB, 30.11.2026): unlabelled
 TARGET_RECALL = 0.9
 
 

@@ -203,20 +203,37 @@ def match_mastr(con, region: str, max_m: float = 100) -> dict:
 
 
 NEAR_SQL = ("EXISTS (SELECT 1 FROM ground_register r WHERE r.source = 'mastr' AND r.geom IS NOT NULL "
-            "AND r.geom && ST_Expand(freiflaeche.geom_zaun, 0.002) AND ST_DWithin(freiflaeche.geom_zaun::geography, r.geom::geography, 100)"
+            "AND r.geom && ST_Expand(freiflaeche.geom_zaun, 0.002) AND ST_DWithin(freiflaeche.geom_zaun::geography, r.geom::geography, {m})"
             "{date})")
+CONFIRM_M = 20      # unit inside or ≤ 20 m: 23 of 36 such finds confirmed by hand, the 13 rejected mostly built after the
+                    # orthophoto; at 20–100 m only 10 of 16 (Brandenburg, 30.11.2026) → no automatic confirmation there
 
 
 def auto_confirm(con, region: str) -> int:
-    """candidates of the coarse search with a MaStR unit on open land inside or ≤ 100 m, in operation before the month they
-    were first seen in → 'gegenprobe_bestaetigt' (decision Christoph 30.11.2026). Hand reviews are never touched."""
-    near = NEAR_SQL.format(date=" AND r.start_date <= freiflaeche.first_seen + interval '1 month'")
+    """candidates of the coarse search with a MaStR unit on open land inside or ≤ CONFIRM_M, in operation before the month
+    they were first seen in → 'gegenprobe_bestaetigt' (decision Christoph 30.11.2026). Hand reviews are never touched."""
+    near = NEAR_SQL.format(m=CONFIRM_M, date=" AND r.start_date <= freiflaeche.first_seen + interval '1 month'")
     entry = json.dumps([{"aktion": "confirm", "von": "mastr", "neu": {"pruefstatus": "gegenprobe_bestaetigt"},
-                         "notiz": "MaStR-Freiflächeneinheit ≤ 100 m, in Betrieb vor dem Suchfenster"}], ensure_ascii=False)
+                         "notiz": f"MaStR-Freiflächeneinheit ≤ {CONFIRM_M} m, in Betrieb vor dem Suchfenster"}], ensure_ascii=False)
     return con.execute(f"""
       UPDATE freiflaeche SET pruefstatus = 'gegenprobe_bestaetigt', updated_at = now(),
              historie = historie || jsonb_set(%s::jsonb, '{{0,zeit}}', to_jsonb(now()::text))
       WHERE region = %s AND herkunft = 'suche' AND pruefstatus = 'kandidat' AND {near}""", [entry, region]).rowcount
+
+
+def nearest_units(con, ids: list[str], max_m: float = 300) -> dict[str, dict]:
+    """per area: the nearest MaStR units on open land ≤ max_m (sum of kW, earliest and latest commissioning, distance) – a hint
+    in the review panel; the orthophoto is often older than a plant from 2025/26 (Brandenburg: most finds rejected as 'no PV'
+    despite a unit inside were built after the photo)"""
+    if not ids:
+        return {}
+    rows = con.execute("""
+      SELECT f.id, count(r.*), round(sum(r.brutto_kw)), min(r.start_date), max(r.start_date), round(min(ST_Distance(f.geom_zaun::geography, r.geom::geography)))
+      FROM freiflaeche f JOIN ground_register r ON r.source = 'mastr' AND r.geom IS NOT NULL AND r.geom && ST_Expand(f.geom_zaun, 0.005)
+        AND ST_DWithin(f.geom_zaun::geography, r.geom::geography, %s)
+      WHERE f.id = ANY(%s) GROUP BY f.id""", [max_m, ids]).fetchall()
+    return {i: {"n": n, "kw": kw, "von": a.isoformat() if a else None, "bis": b.isoformat() if b else None, "abstand_m": d}
+            for i, n, kw, a, b, d in rows}
 
 
 def pairs(con, region: str) -> list[dict]:
@@ -327,7 +344,7 @@ def run(job, cfg: dict):
         save(con, "mastr", key, units)
         m = match_mastr(con, key)
         n_auto = auto_confirm(con, key)
-        job.log(f"MaStR: {n_auto} Kandidaten der Grobsuche mit Freiflächeneinheit ≤ 100 m als „bestätigt (Gegenprobe)“ markiert")
+        job.log(f"MaStR: {n_auto} Kandidaten der Grobsuche mit Freiflächeneinheit ≤ {CONFIRM_M} m als „bestätigt (Gegenprobe)“ markiert")
         out["auto_bestaetigt"] = n_auto
         ps = pairs(con, key)
         cal = calibrate(ps)

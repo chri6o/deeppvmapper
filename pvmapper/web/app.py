@@ -476,7 +476,7 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
         elif wartet == "luftbild":
             w.append("wartet_auf = 'luftbild'")
         if register in ("mit", "ohne"):             # MaStR unit on open land ≤ 100 m (Germany)
-            w.append(("" if register == "mit" else "NOT ") + greg.NEAR_SQL.format(date=""))
+            w.append(("" if register == "mit" else "NOT ") + greg.NEAR_SQL.format(m=100, date=""))
         if region:
             w.append("region = %s"); a.append(region)
         if pruefstatus:
@@ -487,7 +487,13 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
             x0, y0, x1, y1 = (float(v) for v in bbox.split(","))
             w.append("geom_zaun && ST_MakeEnvelope(%s,%s,%s,%s,4326)"); a += [x0, y0, x1, y1]
         with _gcon() as con:
-            return gstore.features(con, " AND ".join(w), a, min(int(limit), 50000))
+            fc = gstore.features(con, " AND ".join(w), a, min(int(limit), 50000))
+            if region and region.startswith("de-") and len(fc["features"]) <= 5000:     # MaStR hint for the review panel
+                near = greg.nearest_units(con, [f["id"] for f in fc["features"]])
+                for f in fc["features"]:
+                    if f["id"] in near:
+                        f["properties"]["mastr"] = near[f["id"]]
+            return fc
 
     @app.get("/api/ground/openeo/jobs")
     def ground_openeo_jobs(limit: int = 30):
