@@ -981,3 +981,76 @@ def test_rerank_region_outline_limits_register_rules(con, tmp_path, monkeypatch)
                        _row("ff-de-s2-out", land="DE", region="de-t", herkunft="suche", geom_zaun=outside, quellen={"nachpruefung": {"wert": 0.01}})])
     assert rerank.reject_low(con, cfg, "de-t", log=lambda m: None) == 1
     assert dict(con.execute("SELECT id, pruefstatus FROM freiflaeche").fetchall())["ff-de-s2-out"] == "kandidat"
+
+
+# -- orthophoto check (ground/fine.py) ---------------------------------------------------------------------------------
+
+def test_fine_decide_cases():
+    from pvmapper.ground import fine
+    d = fine.decide
+    assert d("2025-06", 0.95, 0.5, "2024-03", "gebaut", "2026-09-01")["empfehlung"] == "bestaetigen"
+    assert d("2025-06", 0.05, 0.5, None, "keine_aenderung", "2026-09-01")["empfehlung"] == "verwerfen"
+    assert d("2023-05", 0.05, 0.5, "2025-04", "gebaut", "2026-09-01")["empfehlung"] == "pruefen"      # photo before the build
+    assert d("2019-05", None, 0.5, None, "keine_aenderung", "2026-09-01")["empfehlung"] == "verwerfen"  # old photo, no build
+    assert d(None, None, 0.5, None, None, "2026-09-01")["empfehlung"] == "pruefen"
+
+
+def test_fine_photo_month_by_time_probing():
+    import datetime as dt
+    import numpy as np
+    from pvmapper.ground import fine
+    taken = "2024-05"                                                  # the current photo exists from May 2024 on
+
+    class Fake:
+        crs, native_resolution_m = "EPSG:2180", 0.25
+        def __init__(self, t=None): self.t = t
+        def fetch(self, win):
+            t = (self.t or "9999-99")[:7]
+            v = 120 if t >= taken else (60 if t >= "2019-01" else 0)        # older photo 2019, nothing before
+            a = np.full((48, 48, 3), v, np.uint8)
+            a[::2] += 10 if v else 0
+            return a
+    import dataclasses
+    orig = dataclasses.replace
+    dataclasses.replace = lambda s, **kw: Fake(kw.get("extra_params", {}).get("TIME"))
+    try:
+        assert fine.photo_month(Fake(), sq(17, 52, 100), dt.date(2026, 11, 30)) == taken
+    finally:
+        dataclasses.replace = orig
+
+
+def test_fine_train_and_predict_tiny(tmp_path, monkeypatch):
+    pytest.importorskip("torch")
+    import numpy as np
+    from pvmapper.ground import fine
+    monkeypatch.setattr(fine, "_net", lambda pretrained=True, log=print: fine.__dict__["_net_orig"](False, log))
+    cfg = {"ground_dir": str(tmp_path)}
+    d = fine.chip_dir(cfg)
+    rng = np.random.default_rng(0)
+    items = []
+    for i in range(60):
+        pv = i % 2
+        img = np.full((64, 64, 3), 60 if pv else 170, np.uint8) + rng.integers(0, 20, (64, 64, 3)).astype(np.uint8)
+        mask = np.zeros((64, 64), np.uint8); mask[16:48, 16:48] = 255
+        fine.save_chip(d, f"t{i}", img, mask)
+        items.append((f"t{i}", pv, "test" if i >= 50 else "train"))
+    rep = fine.train(cfg, items, "tiny", epochs=3, log=lambda m: None, device="cpu")
+    assert rep["n_train"] == 50 and rep["test"]["auc"] > 0.8
+    net, thr = fine.load(cfg, "tiny", "cpu")
+    assert 0 <= thr <= 1
+
+
+def test_fine_training_rows_and_history_status(con):
+    from pvmapper.ground import fine, history as gh
+    store.upsert(con, [_row("ff-pl-s2-ok", region="pl-t", herkunft="suche"),
+                       _row("ff-pl-s2-no", region="pl-t", herkunft="suche", geom_zaun=sq(17.1, 52, 100)),
+                       _row("ff-pl-s2-auto", region="pl-t", herkunft="suche", geom_zaun=sq(17.2, 52, 100))])
+    store.review(con, "ff-pl-s2-ok", "confirm")
+    store.review(con, "ff-pl-s2-no", "discard", reason="acker")
+    con.execute("UPDATE freiflaeche SET pruefstatus = 'verworfen', verwurf_grund = 'modell:nachpruefung' WHERE id = 'ff-pl-s2-auto'")
+    rows = {r[0]: r[2:] for r in fine.training_rows(con)}
+    assert rows == {"ff-pl-s2-ok": (1, "test"), "ff-pl-s2-no": (0, "test")}          # model decisions are no labels
+    gh.schema(con)
+    gh.save(con, "ff-pl-s2-ok", {"status": "gebaut", "bau": "2025-04", "sprung": 0.3, "konfidenz": 0.8}, {})
+    gh.save(con, "ff-pl-s2-no", {"status": "keine_aenderung", "sprung": 0.02}, {})
+    assert fine.history_status(con) == {"ff-pl-s2-ok": ("gebaut", "2025-04"), "ff-pl-s2-no": ("keine_aenderung", None)}

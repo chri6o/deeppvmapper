@@ -104,7 +104,7 @@ function groundPopup(p) {
       `${p.mastr.abstand_m ? fmt(p.mastr.abstand_m) + " m entfernt" : "in der Fläche"}` +
       `${(p.mastr.bis || "") >= "2024" ? `<br><span class="warn">Anlage ist neuer als manches Luftbild: fehlen die Module im Bild, „Kein Luftbild“ (L) statt „keine PV“.</span>` : ""}</div>` : ""}` +
     `${osmLinks ? "<br>OSM: " + osmLinks : ""}${(q.tzsam || []).length ? "<br>TZ-SAM: " + esc(q.tzsam.join(", ")) + " (CC BY-NC)" : ""}` +
-    (q.osm_name ? `<br><span class="muted">${esc(p.id)}</span>` : "") + groundReviewHtml(p);
+    (q.osm_name ? `<br><span class="muted">${esc(p.id)}</span>` : "") + groundFineHtml(p) + groundReviewHtml(p);
 }
 const G_METHOD = { modulflaeche: "Modulfläche × Wirkungsgrad nach Baujahr", zaunflaeche: "Zaunfläche × Leistungsdichte nach Typ und Baujahr",
   zaunflaeche_kalibriert: "Zaunfläche × Leistungsdichte (mit MaStR kalibriert)", s2_polygon: "Sentinel-2-Fläche × Leistungsdichte (grob)" };
@@ -120,6 +120,16 @@ const G_KEYS = Object.fromEntries(G_TYPE_BTN.map(([k, , , key]) => [k, key]));
 const G_REASON_BTN = [["acker", "≡", "Acker", "A"], ["wiese", "ᐯ", "Wiese", "W"], ["brache", "░", "Brachland", "F"], ["see", "≋", "See / Gewässer", "E"],
   ["keine_pv", "∅", "keine PV", "K"], ["gewaechshaus", "⌂", "Gewächshaus / Folie", "G"], ["baustelle", "⚒", "Baustelle", "B"],
   ["dach", "▲", "Dachanlage", "D"], ["doppelt", "⧉", "doppelt", "X"], ["sonstiges", "?", "sonstiges", "S"]];
+const G_EMP_ICON = { bestaetigen: '<b style="color:var(--ok)" title="Luftbild: PV sichtbar">✓</b>',
+  verwerfen: '<b style="color:var(--bad)" title="Luftbild/Sentinel-2: keine PV">✗</b>', pruefen: '<b style="color:#b07d00" title="Luftbild zu alt oder unklar">?</b>' };
+const G_EMP_TXT = { bestaetigen: "Empfehlung: bestätigen", verwerfen: "Empfehlung: verwerfen", pruefen: "Empfehlung: von Hand prüfen" };
+function groundFineHtml(p) {
+  const f = p.quellen?.feinpruefung;
+  if (!f) return "";
+  return `<div class="gfine ${esc(f.empfehlung)}"><b>${esc(G_EMP_TXT[f.empfehlung] || f.empfehlung)}</b> – ${esc(f.grund || "")}` +
+    `<br><span class="muted">Luftbild ${esc(f.luftbild_monat || "?")}${f.pv_luftbild != null ? `, PV-Wahrscheinlichkeit ${Math.round(f.pv_luftbild * 100)} %` : ""}` +
+    `${f.s2 ? `, Sentinel-2: ${esc(f.s2)}${f.gebaut ? " " + esc(f.gebaut) : ""}` : ""}</span></div>`;
+}
 function groundReviewHtml(p) {
   const last = (p.historie || []).slice(-1)[0], open = p.pruefstatus === "kandidat";
   const btn = (cls, act, attrs, icon, label, key, on) =>
@@ -196,16 +206,19 @@ async function loadGround(fit, keepView) {
     : `<p class="hint">Noch keine Daten für diese Region: unten „Ausgangsbestand laden“.</p>`;
   // highest second-check score first (most likely PV), then size; without a score by size
   const sc = (p) => p.quellen?.nachpruefung?.wert ?? -1;
-  const cand = fc.features.slice().sort((a, b) => sc(b.properties) - sc(a.properties) || b.properties.flaeche_zaun_m2 - a.properties.flaeche_zaun_m2);
+  const EMP = { bestaetigen: 0, pruefen: 1, verwerfen: 2 };          // orthophoto check (fine.py): its recommendation first
+  const em = (p) => EMP[p.quellen?.feinpruefung?.empfehlung] ?? 1.5;
+  const cand = fc.features.slice().sort((a, b) => em(a.properties) - em(b.properties) || sc(b.properties) - sc(a.properties)
+    || b.properties.flaeche_zaun_m2 - a.properties.flaeche_zaun_m2);
   const sum = (k) => cand.reduce((a, f) => a + (f.properties[k] || 0), 0);
   if (cand.some((f) => f.properties.kwp_min != null))
     $("#g-stats").insertAdjacentHTML("beforeend", `<div><b>${fmt(sum("kwp_min") / 1000)}–${fmt(sum("kwp_max") / 1000)}</b> MWp<br><span class="muted">Auswahl, geschätzt</span></div>`);
   const s2 = (p) => { const z = p.zeitreihe || {}, k = Object.keys(z).sort().pop(); return k && z[k].s2 != null ? Math.round(z[k].s2 * 100) + " %" : "–"; };
   $("#g-list").innerHTML = cand.length ? `<h3>${fmt(cand.length)} Flächen in der Auswahl${cand.length > 300 ? " (300 wahrscheinlichste gelistet)" : ""}</h3>` +
-    `<table class="tbl"><tr><th>Fläche</th><th>Herkunft</th><th>Stand</th><th title="Nachprüf-Modell: Wahrscheinlichkeit PV (0–100)">Modell</th><th title="zuletzt als PV erkannt (Sentinel-2)">S2</th><th title="geschätzte DC-Leistung (Mitte der Spanne)">MWp</th><th>Name / Boden 2021</th></tr>` +
+    `<table class="tbl"><tr><th>Fläche</th><th>Herkunft</th><th>Stand</th><th title="Luftbild-Prüfung: Empfehlung">LB</th><th title="Nachprüf-Modell: Wahrscheinlichkeit PV (0–100)">Modell</th><th title="zuletzt als PV erkannt (Sentinel-2)">S2</th><th title="geschätzte DC-Leistung (Mitte der Spanne)">MWp</th><th>Name / Boden 2021</th></tr>` +
     cand.slice(0, 300).map((f) => { const p = f.properties, q = p.quellen || {}, wc = q.worldcover_2021 || {};
       return `<tr class="click${p.id === S.gLast ? " sel" : ""}" data-id="${esc(p.id)}"><td>${fmt(p.flaeche_zaun_m2 / 1e4, 1)} ha</td><td>${esc(G_TXT[p.herkunft] || "")}</td>` +
-        `<td>${esc(G_STATUS[p.pruefstatus] || p.pruefstatus)}</td><td>${sc(p) < 0 ? "–" : `<b style="color:${sc(p) >= (p.quellen.nachpruefung.schwelle ?? 0.8) ? "var(--ok)" : sc(p) < 0.1 ? "var(--bad)" : "inherit"}">${Math.round(sc(p) * 100)}</b>`}</td><td>${s2(p)}</td><td>${p.kwp_min == null ? "–" : fmt((p.kwp_min + p.kwp_max) / 2000, 1)}</td><td>${esc(q.osm_name || Object.keys(wc).join(", "))}</td></tr>`; }).join("") + "</table>"
+        `<td>${esc(G_STATUS[p.pruefstatus] || p.pruefstatus)}</td><td>${G_EMP_ICON[p.quellen?.feinpruefung?.empfehlung] || ""}</td><td>${sc(p) < 0 ? "–" : `<b style="color:${sc(p) >= (p.quellen.nachpruefung.schwelle ?? 0.8) ? "var(--ok)" : sc(p) < 0.1 ? "var(--bad)" : "inherit"}">${Math.round(sc(p) * 100)}</b>`}</td><td>${s2(p)}</td><td>${p.kwp_min == null ? "–" : fmt((p.kwp_min + p.kwp_max) / 2000, 1)}</td><td>${esc(q.osm_name || Object.keys(wc).join(", "))}</td></tr>`; }).join("") + "</table>"
     : `<p class="hint">Keine Flächen in dieser Auswahl.</p>`;
   $$("#g-list tr.click").forEach((tr) => tr.onclick = () => {
     const l = groundLayer.getLayers().find((x) => x.feature.properties.id === tr.dataset.id);

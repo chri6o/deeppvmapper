@@ -304,6 +304,15 @@ def run(job, cfg: dict):
     rows = con.execute("SELECT id, ST_AsBinary(geom_zaun) FROM freiflaeche WHERE region = %s AND pruefstatus <> 'verworfen' "
                        "ORDER BY id", [key]).fetchall()
     fences = [(fid, wkb.loads(bytes(g))) for fid, g in rows]
+    if job.params.get("ids"):                                       # a subset, e.g. the candidates of the orthophoto check
+        want = set(job.params["ids"])
+        fences = [f for f in fences if f[0] in want]
+    if job.params.get("only_missing"):                              # skip fences that already have a history
+        have = {r[0] for r in con.execute("SELECT fid FROM ground_history").fetchall()}
+        fences = [f for f in fences if f[0] not in have]
+    if job.params.get("herkunft"):
+        keep = {r[0] for r in con.execute("SELECT id FROM freiflaeche WHERE region = %s AND herkunft = %s", [key, job.params["herkunft"]]).fetchall()}
+        fences = [f for f in fences if f[0] in keep]
     if job.params.get("max_fences"):
         fences = fences[: int(job.params["max_fences"])]
     chunk = int(job.params.get("chunk") or cfg.get("ground_history_chunk", 60))

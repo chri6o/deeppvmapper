@@ -165,3 +165,19 @@ Luftbild-Segmentierung (Stufe 4) danach je nach Ergebnis.
 6. **Abnahme in Polen.** Die 58 geprüften Fälle aus Wielkopolskie plus eine neue Stichprobe von 100 Verdachtsflächen nach dem
    Nachprüf-Modell; MIOZE-Summen je Ort als Plausibilität. Ziel: ≥ 90 % gefunden ab 1 ha, < 30 % Fehlalarme. Erst danach weitere
    Woiwodschaften.
+
+## Luftbild-Prüfung der Suchfunde (Stand 30.11.2026, Entscheidung Christoph)
+
+Anlass: In Polen bleiben nach Grobsuche und Nachprüf-Modell viele Fehlalarme. Zweite Runde am amtlichen Luftbild, aber nur, wo
+es aktuell genug ist (`pvmapper/ground/fine.py`, Auftrag `ground_fine`).
+
+- **Aufnahmemonat:** GUGiK fliegt ländliche Gebiete nur alle fünf Jahre. Der WMS `HighResolutionTime` liefert zu einer Zeit T das
+  neueste Bild bis T; Rückwärts-Abfragen kleiner Ausschnitte (je Jahr, dann je Monat) ergeben den Monat des aktuellen Bilds.
+  Nur Ausschnitte um Kandidaten, gedrosselt (keine Massen-Downloads; Entscheidung „Ausschnitte nach Jahr“).
+- **Luftbild-Modell:** ResNet-18 auf Ausschnitten (Fläche + 20 m, RGB + Flächenmaske), trainiert mit den Handprüfungen
+  (sie wurden am Bild entschieden) und vor 2022 gebauten Anlagen aus OSM/MaStR in Brandenburg und Sachsen-Anhalt; Test: die
+  Handprüfungen in Polen. Modellentscheidungen (`modell:…`) sind nie Trainingslabels.
+- **Sentinel-2-Rückschau:** Baumonat aus der Zeitreihe seit 2015 (`ground_history`, Parameter `ids`/`herkunft`/`only_missing`).
+- **Empfehlung** (`quellen.feinpruefung`): Luftbild neuer als der Bau und PV sichtbar → bestätigen; neuer und keine PV →
+  verwerfen (bei Bau laut Sentinel-2 nach dem Bild: prüfen); Luftbild älter als der Bau → Sentinel-2 entscheidet (Bau → prüfen,
+  keiner → verwerfen). Nur Vorschlag und Sortierung, verworfen wird von Hand.
