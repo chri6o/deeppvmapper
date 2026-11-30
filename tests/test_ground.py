@@ -370,6 +370,10 @@ def test_review_by_hand_survives_imports(con):
     r = con.execute("SELECT pruefstatus, verwurf_grund, jsonb_array_length(historie) FROM freiflaeche WHERE id='ff-pl-osm-w2'").fetchone()
     assert r == ("verworfen", "manuell:gewaechshaus", 1)
     store.review(con, "ff-pl-osm-w1", "confirm")
+    r = store.review(con, "ff-pl-osm-w1", "confirm", typ="fest_ost_west")          # one click: confirm and classify
+    assert (r["pruefstatus"], r["typ"]) == ("manuell_geprueft", "fest_ost_west")
+    with pytest.raises(ValueError):
+        store.review(con, "ff-pl-osm-w1", "confirm", typ="dach")
     assert store.features(con, "id = %s", ["ff-pl-osm-w1"])["features"][0]["properties"]["historie"][-1]["aktion"] == "confirm"
     assert store.review(con, "ff-pl-osm-w2", "reset")["pruefstatus"] == "kandidat"
     with pytest.raises(ValueError):

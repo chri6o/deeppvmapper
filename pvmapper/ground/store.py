@@ -136,8 +136,12 @@ def review(con, fid: str, action: str, reason: str | None = None, typ: str | Non
     if row is None:
         raise KeyError(fid)
     old = {"pruefstatus": row[0], "typ": row[1], "verwurf_grund": row[2]}
-    if action == "confirm":
+    if action == "confirm":                                 # optionally with the type: one click confirms and classifies
         new = {"pruefstatus": "manuell_geprueft", "verwurf_grund": None}
+        if typ:
+            if typ not in TYPES:
+                raise ValueError("unbekannter Typ")
+            new["typ"] = typ
     elif action == "discard":
         if reason not in REASONS:
             raise ValueError("Grund fehlt")

@@ -97,34 +97,41 @@ const G_METHOD = { modulflaeche: "Modulfläche × Wirkungsgrad nach Baujahr", za
 const G_TYPES = { fest_sued: "fest, Süd", fest_ost_west: "fest, Ost-West", tracker: "Tracker", agri_vertikal: "Agri-PV vertikal", floating: "Floating", unbekannt: "unbekannt" };
 const G_REASONS = { keine_pv: "keine PV", gewaechshaus: "Gewächshaus/Folie", baustelle: "Baustelle ohne Module", dach: "Dachanlage", doppelt: "doppelt erfasst", sonstiges: "sonstiges" };
 const G_STATUS = { kandidat: "zu prüfen", manuell_geprueft: "bestätigt", gegenprobe_bestaetigt: "bestätigt (Gegenprobe)", verworfen: "verworfen" };
+const G_KEYS = { fest_sued: "1", fest_ost_west: "2", tracker: "3", agri_vertikal: "4", floating: "5" };
 function groundReviewHtml(p) {
-  const last = (p.historie || []).slice(-1)[0];
+  // one click = confirm with the type (and on to the next); a confirmed area only changes its type
+  const last = (p.historie || []).slice(-1)[0], open = p.pruefstatus === "kandidat";
+  const types = Object.entries(G_TYPES).filter(([k]) => k !== "unbekannt").map(([k, v]) =>
+    `<button class="${k === p.typ ? "primary" : "secondary"} small" data-act="${open ? "confirm" : "type"}" data-typ="${k}" title="Taste ${G_KEYS[k]}">${open ? "✓ " : ""}${esc(v)}</button>`).join("");
   return `<div class="g-review" data-id="${esc(p.id)}">` +
-    `<div class="row"><button class="primary small" data-act="confirm">✓ Bestätigen</button>` +
-    `<select data-act="discard"><option value="">✗ Verwerfen …</option>${Object.entries(G_REASONS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select></div>` +
-    `<div class="row"><select data-act="type">${Object.entries(G_TYPES).map(([k, v]) => `<option value="${k}"${k === p.typ ? " selected" : ""}>Typ: ${esc(v)}</option>`).join("")}</select>` +
-    `${p.pruefstatus !== "kandidat" ? `<button class="secondary small" data-act="reset" title="zurück auf „zu prüfen“">↺</button>` : ""}</div>` +
+    `<div class="row g-types">${types}</div>` +
+    `<div class="row">${open ? `<button class="primary small" data-act="confirm" title="Typ offen lassen (Enter)">✓ Bestätigen, Typ unklar</button>` : `<span class="muted">${esc(G_STATUS[p.pruefstatus] || "")}, Typ: ${esc(G_TYPES[p.typ] || p.typ)}</span>`}` +
+    `<select data-act="discard"><option value="">✗ Verwerfen …</option>${Object.entries(G_REASONS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>` +
+    `${!open ? `<button class="secondary small" data-act="reset" title="zurück auf „zu prüfen“">↺</button>` : ""}</div>` +
     `${last ? `<span class="muted">zuletzt: ${esc(last.aktion)} ${esc((last.zeit || "").replace("T", " ").slice(0, 16))}</span>` : ""}</div>`;
 }
 async function groundReview(id, action, extra = {}) {
   try { await api(`/api/ground/${encodeURIComponent(id)}/review`, { json: { action, ...extra } }); }
   catch (e) { toast("Fehler: " + e.message); return; }
   map.closePopup();
-  toast(action === "confirm" ? "Bestätigt" : action === "discard" ? "Verworfen" : action === "reset" ? "Zurückgesetzt" : "Typ gespeichert");
+  const t = extra.typ ? ` (${G_TYPES[extra.typ]})` : "";
+  toast((action === "confirm" ? "Bestätigt" : action === "discard" ? "Verworfen" : action === "reset" ? "Zurückgesetzt" : "Typ gespeichert") + t);
   S.gLast = id;
   await loadGround(false, true);
-  if (action !== "type") groundNext();
+  if (action === "confirm" || action === "discard") groundNext();
 }
 map.on("popupopen", (e) => {
   const box = e.popup.getElement()?.querySelector(".g-review");
   if (!box) return;
   const id = box.dataset.id;
+  S.gOpen = id;
   box.querySelectorAll("[data-act]").forEach((el) => {
     const act = el.dataset.act;
-    if (el.tagName === "BUTTON") el.onclick = () => groundReview(id, act);
-    else el.onchange = () => { if (!el.value) return; groundReview(id, act, act === "discard" ? { reason: el.value } : { typ: el.value }); };
+    if (el.tagName === "BUTTON") el.onclick = () => groundReview(id, act, el.dataset.typ ? { typ: el.dataset.typ } : {});
+    else el.onchange = () => { if (!el.value) return; groundReview(id, act, { reason: el.value }); };
   });
 });
+map.on("popupclose", () => { S.gOpen = null; });
 function groundNext() {
   const rows = $$("#g-list tr.click");
   if (!rows.length) { toast("Keine weiteren Flächen in dieser Auswahl"); return; }
@@ -134,6 +141,11 @@ function groundNext() {
 document.addEventListener("keydown", (e) => {
   if (currentTab() !== "ground" || ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
   if (e.key === "n" || e.key === "N") groundNext();
+  if (!S.gOpen) return;                                  // keys for the open area: 1–5 confirm with type, Enter confirm without type
+  const typ = Object.keys(G_KEYS).find((k) => G_KEYS[k] === e.key);
+  const box = document.querySelector(`.g-review[data-id="${CSS.escape(S.gOpen)}"]`);
+  if (typ && box) { e.preventDefault(); box.querySelector(`[data-typ="${typ}"]`)?.click(); }
+  else if (e.key === "Enter" && box) { e.preventDefault(); box.querySelector('button[data-act="confirm"]:not([data-typ])')?.click(); }
 });
 async function loadGround(fit, keepView) {
   const region = $("#g-region").value, h = $("#g-filter").value, st0 = $("#g-status").value;
