@@ -807,7 +807,7 @@ def test_rerank_review_labels_win(con):
     con.execute("INSERT INTO ground_scan_poly (region, month, idx, geom, area_m2, split) VALUES ('pl-t', '2026-09', 1, "
                 "ST_Multi(ST_SetSRID(ST_GeomFromWKB(decode(%s,'hex')),4326)), 40000, 'train')", [MultiPolygon([g]).wkb_hex])
     store.upsert(con, [_row("ff-pl-s2-1", region="pl-t", herkunft="suche", geom_zaun=g)])
-    con.execute("UPDATE freiflaeche SET pruefstatus = 'verworfen' WHERE id = 'ff-pl-s2-1'")
+    con.execute("UPDATE freiflaeche SET pruefstatus = 'verworfen', verwurf_grund = 'manuell:acker' WHERE id = 'ff-pl-s2-1'")
     cfg = {"ground_regions": {"pl-t": {"cc": "PL", "name": "P"}}}
     assert rerank.labels(con, cfg, "pl-t", "2026-09") == {"review:0": 1}
 
@@ -945,3 +945,26 @@ def test_review_no_image_sets_aside_and_reset_clears(con):
 def test_review_discard_land_reasons(con, reason):
     store.upsert(con, [_row("ff-de-s2-r", land="DE", region="bb", herkunft="suche")])
     assert store.review(con, "ff-de-s2-r", "discard", reason=reason)["verwurf_grund"] == f"manuell:{reason}"
+
+
+def test_rerank_reject_low_only_without_register_and_not_as_label(con):
+    from shapely.geometry import MultiPolygon
+    from pvmapper.ground import rerank
+    rerank.schema(con)
+    cfg = {"ground_regions": {"de-t": {"cc": "DE", "name": "T", "register": "mastr"}, "pl-t": {"cc": "PL", "name": "P"}}}
+    gs = {k: sq(13 + i * 0.05, 52.3, 200) for i, k in enumerate("abcd")}
+    store.upsert(con, [_row(f"ff-de-s2-{k}", land="DE", region="de-t", herkunft="suche", geom_zaun=g,
+                            quellen={"nachpruefung": {"wert": w}}) for (k, g), w in zip(gs.items(), [0.02, 0.5, 0.03, 0.01])])
+    con.execute("UPDATE freiflaeche SET wartet_auf = 'luftbild' WHERE id = 'ff-de-s2-d'")             # set aside: stays
+    c = gs["c"].centroid
+    greg.save(con, "mastr", "de-t", [{"unit_id": "SEEx", "brutto_kw": 900, "start_date": "2020-01-01",   # unit near c: stays
+                                      "lonlat": (c.x, c.y), "geom_kind": "einheit"}])
+    assert rerank.reject_low(con, cfg, "de-t", log=lambda m: None) == 1
+    st = dict(con.execute("SELECT id, pruefstatus FROM freiflaeche").fetchall())
+    assert st == {"ff-de-s2-a": "verworfen", "ff-de-s2-b": "kandidat", "ff-de-s2-c": "kandidat", "ff-de-s2-d": "kandidat"}
+    con.execute("INSERT INTO ground_scan_poly (region, month, idx, geom, area_m2, split) VALUES ('de-t', '2026-09', 1, "
+                "ST_Multi(ST_SetSRID(ST_GeomFromWKB(decode(%s,'hex')),4326)), 40000, 'train')", [MultiPolygon([gs["a"]]).wkb_hex])
+    lab = rerank.labels(con, cfg, "de-t", "2026-09")
+    assert "review:0" not in lab                                           # a model decision is no training label
+    with pytest.raises(ValueError):
+        rerank.reject_low(con, cfg, "pl-t", log=lambda m: None)

@@ -100,6 +100,7 @@ const G_METHOD = { modulflaeche: "Modulfläche × Wirkungsgrad nach Baujahr", za
   zaunflaeche_kalibriert: "Zaunfläche × Leistungsdichte (mit MaStR kalibriert)", s2_polygon: "Sentinel-2-Fläche × Leistungsdichte (grob)" };
 const G_TYPES = { fest_sued: "fest, Süd", fest_ost_west: "fest, Ost-West", tracker: "Tracker", agri_vertikal: "Agri-PV vertikal", floating: "Floating", unbekannt: "unbekannt" };
 const G_REASONS = { keine_pv: "keine PV", acker: "Acker", wiese: "Wiese", brache: "Brachland", see: "See / Gewässer", gewaechshaus: "Gewächshaus/Folie", baustelle: "Baustelle ohne Module", dach: "Dachanlage", doppelt: "doppelt erfasst", sonstiges: "sonstiges" };
+const G_REASON_AUTO = { "modell:nachpruefung": "Nachprüf-Modell (niedriger Wert, kein MaStR)" };
 const G_STATUS = { kandidat: "zu prüfen", manuell_geprueft: "bestätigt", gegenprobe_bestaetigt: "bestätigt (Gegenprobe)", verworfen: "verworfen" };
 // review panel (docs/freiflaechen.md › Prüfliste): only buttons, three groups by colour – confirm (green, with the type),
 // discard (red, with the reason), set aside (amber); every button has an icon and a key
@@ -115,7 +116,7 @@ function groundReviewHtml(p) {
     `<button class="gbtn ${cls}${on ? " on" : ""}" data-act="${act}" ${attrs} title="${esc(label)} (Taste ${key})"><span class="gi">${icon}</span>${esc(label)}<kbd>${key}</kbd></button>`;
   const typeAct = open ? "confirm" : "type";
   const state = open ? (p.wartet_auf === "luftbild" ? "zurückgestellt: kein Luftbild" : "zu prüfen")
-    : `${G_STATUS[p.pruefstatus] || p.pruefstatus}${p.verwurf_grund ? " – " + (G_REASONS[(p.verwurf_grund || "").replace("manuell:", "")] || p.verwurf_grund) : ""}`;
+    : `${G_STATUS[p.pruefstatus] || p.pruefstatus}${p.verwurf_grund ? " – " + (G_REASON_AUTO[p.verwurf_grund] || G_REASONS[(p.verwurf_grund || "").replace("manuell:", "")] || p.verwurf_grund) : ""}`;
   return `<div class="g-review" data-id="${esc(p.id)}">` +
     `<div class="gstate ${esc(p.pruefstatus)}">${esc(state)}${!open || p.wartet_auf ? ` <button class="gbtn reset" data-act="reset" title="zurück auf „zu prüfen“">↺</button>` : ""}</div>` +
     `<div class="ggroup ok"><div class="gh">✓ ${open ? "Bestätigen als" : "Typ ändern"}</div>` +
@@ -183,16 +184,18 @@ async function loadGround(fit, keepView) {
   $("#g-stats").innerHTML = Object.keys(by).length ? Object.entries(by).map(([k, v]) =>
     `<div><b>${fmt(v.n)}</b> ${esc(G_TXT[k] || k)}<br><span class="muted">${fmt(v.ha)} ha${v.drop ? ", " + fmt(v.drop) + " verworfen" : ""}</span></div>`).join("")
     : `<p class="hint">Noch keine Daten für diese Region: unten „Ausgangsbestand laden“.</p>`;
-  const cand = fc.features.slice().sort((a, b) => b.properties.flaeche_zaun_m2 - a.properties.flaeche_zaun_m2);
+  // highest second-check score first (most likely PV), then size; without a score by size
+  const sc = (p) => p.quellen?.nachpruefung?.wert ?? -1;
+  const cand = fc.features.slice().sort((a, b) => sc(b.properties) - sc(a.properties) || b.properties.flaeche_zaun_m2 - a.properties.flaeche_zaun_m2);
   const sum = (k) => cand.reduce((a, f) => a + (f.properties[k] || 0), 0);
   if (cand.some((f) => f.properties.kwp_min != null))
     $("#g-stats").insertAdjacentHTML("beforeend", `<div><b>${fmt(sum("kwp_min") / 1000)}–${fmt(sum("kwp_max") / 1000)}</b> MWp<br><span class="muted">Auswahl, geschätzt</span></div>`);
   const s2 = (p) => { const z = p.zeitreihe || {}, k = Object.keys(z).sort().pop(); return k && z[k].s2 != null ? Math.round(z[k].s2 * 100) + " %" : "–"; };
-  $("#g-list").innerHTML = cand.length ? `<h3>${fmt(cand.length)} Flächen in der Auswahl${cand.length > 300 ? " (300 größte gelistet)" : ""}</h3>` +
-    `<table class="tbl"><tr><th>Fläche</th><th>Herkunft</th><th>Stand</th><th title="zuletzt als PV erkannt (Sentinel-2)">S2</th><th title="geschätzte DC-Leistung (Mitte der Spanne)">MWp</th><th>Name / Boden 2021</th></tr>` +
+  $("#g-list").innerHTML = cand.length ? `<h3>${fmt(cand.length)} Flächen in der Auswahl${cand.length > 300 ? " (300 wahrscheinlichste gelistet)" : ""}</h3>` +
+    `<table class="tbl"><tr><th>Fläche</th><th>Herkunft</th><th>Stand</th><th title="Nachprüf-Modell: Wahrscheinlichkeit PV (0–100)">Modell</th><th title="zuletzt als PV erkannt (Sentinel-2)">S2</th><th title="geschätzte DC-Leistung (Mitte der Spanne)">MWp</th><th>Name / Boden 2021</th></tr>` +
     cand.slice(0, 300).map((f) => { const p = f.properties, q = p.quellen || {}, wc = q.worldcover_2021 || {};
       return `<tr class="click${p.id === S.gLast ? " sel" : ""}" data-id="${esc(p.id)}"><td>${fmt(p.flaeche_zaun_m2 / 1e4, 1)} ha</td><td>${esc(G_TXT[p.herkunft] || "")}</td>` +
-        `<td>${esc(G_STATUS[p.pruefstatus] || p.pruefstatus)}</td><td>${s2(p)}</td><td>${p.kwp_min == null ? "–" : fmt((p.kwp_min + p.kwp_max) / 2000, 1)}</td><td>${esc(q.osm_name || Object.keys(wc).join(", "))}</td></tr>`; }).join("") + "</table>"
+        `<td>${esc(G_STATUS[p.pruefstatus] || p.pruefstatus)}</td><td>${sc(p) < 0 ? "–" : `<b style="color:${sc(p) >= (p.quellen.nachpruefung.schwelle ?? 0.8) ? "var(--ok)" : sc(p) < 0.1 ? "var(--bad)" : "inherit"}">${Math.round(sc(p) * 100)}</b>`}</td><td>${s2(p)}</td><td>${p.kwp_min == null ? "–" : fmt((p.kwp_min + p.kwp_max) / 2000, 1)}</td><td>${esc(q.osm_name || Object.keys(wc).join(", "))}</td></tr>`; }).join("") + "</table>"
     : `<p class="hint">Keine Flächen in dieser Auswahl.</p>`;
   $$("#g-list tr.click").forEach((tr) => tr.onclick = () => {
     const l = groundLayer.getLayers().find((x) => x.feature.properties.id === tr.dataset.id);

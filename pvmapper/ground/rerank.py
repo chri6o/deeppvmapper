@@ -373,7 +373,8 @@ def labels(con, cfg: dict, region: str, month: str) -> dict:
     # hand reviews count everywhere and win over the register
     con.execute("""
       UPDATE ground_scan_poly p SET label = CASE WHEN f.pruefstatus = 'verworfen' THEN 0 ELSE 1 END, label_src = 'review'
-      FROM freiflaeche f WHERE p.region = %s AND p.month = %s AND f.pruefstatus IN ('manuell_geprueft', 'verworfen')
+      FROM freiflaeche f WHERE p.region = %s AND p.month = %s
+        AND (f.pruefstatus = 'manuell_geprueft' OR f.pruefstatus = 'verworfen' AND f.verwurf_grund LIKE 'manuell:%%')
         AND f.geom_zaun && p.geom AND ST_Area(ST_Intersection(f.geom_zaun, p.geom)) > 0.3 * ST_Area(p.geom)""", [region, month])
     r = con.execute("SELECT label_src, label, count(*) FROM ground_scan_poly WHERE region = %s AND month = %s GROUP BY 1, 2",
                     [region, month]).fetchall()
@@ -487,10 +488,30 @@ def apply(con, cfg: dict, region: str, month: str, name: str, log=print) -> dict
     return {"flaechen": len(s), "ueber_schwelle": keep, "kandidaten": n}
 
 
+def reject_low(con, cfg: dict, region: str, max_score: float = 0.1, log=print) -> int:
+    """Germany only: open candidates of the coarse search with a second-check score below `max_score` and no MaStR unit on open
+    land within 300 m → 'verworfen' (grund 'modell:nachpruefung'), undoable with ↺ (decision Christoph 30.11.2026). Never
+    used as a training label (labels() takes hand decisions only); areas set aside for missing imagery stay."""
+    if inventory.regions(cfg)[region].get("register") != "mastr":
+        raise ValueError("Automatisches Verwerfen nur mit vollständigem Register (Deutschland).")
+    entry = json.dumps([{"aktion": "discard", "von": "nachpruefung", "neu": {"pruefstatus": "verworfen", "verwurf_grund": "modell:nachpruefung"},
+                         "notiz": f"Nachprüf-Modell unter {max_score:g}, keine MaStR-Einheit ≤ 300 m"}], ensure_ascii=False)
+    n = con.execute("""
+      UPDATE freiflaeche f SET pruefstatus = 'verworfen', verwurf_grund = 'modell:nachpruefung', updated_at = now(),
+             historie = historie || jsonb_set(%s::jsonb, '{0,zeit}', to_jsonb(now()::text))
+      WHERE region = %s AND herkunft = 'suche' AND pruefstatus = 'kandidat' AND wartet_auf IS NULL
+        AND (quellen->'nachpruefung'->>'wert')::real < %s
+        AND NOT EXISTS (SELECT 1 FROM ground_register r WHERE r.source = 'mastr' AND r.geom IS NOT NULL
+                        AND r.geom && ST_Expand(f.geom_zaun, 0.006) AND ST_DWithin(f.geom_zaun::geography, r.geom::geography, 300))""",
+                    [entry, region, max_score]).rowcount
+    log(f"{region}: {n} Kandidaten mit Nachprüf-Wert unter {max_score:g} und ohne MaStR-Einheit als verworfen markiert")
+    return n
+
+
 # -- job ---------------------------------------------------------------------------------------------------------------
 
 def run(job, cfg: dict):
-    """job kind 'ground_rerank': params step (polys | s2 | labels | train | apply | all), regions (list) or region, month,
+    """job kind 'ground_rerank': params step (polys | s2 | labels | train | apply | reject_low | all), regions (list) or region, month,
     model (name for train/apply), chunk (polygons per openEO job, default 80)"""
     p = job.params
     regs = p.get("regions") or [p.get("region") or cfg.get("ground_pilot")]
@@ -515,4 +536,7 @@ def run(job, cfg: dict):
     if step == "apply":
         for r in regs:
             out[r] = apply(con, cfg, r, month, name, job.log)
+    if step == "reject_low":
+        for r in regs:
+            out[f"{r}:verworfen"] = reject_low(con, cfg, r, float(p.get("max_score", 0.1)), job.log)
     job.counters.update({k: v for k, v in out.items() if isinstance(v, (int, float))})
