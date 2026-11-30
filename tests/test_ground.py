@@ -968,3 +968,16 @@ def test_rerank_reject_low_only_without_register_and_not_as_label(con):
     assert "review:0" not in lab                                           # a model decision is no training label
     with pytest.raises(ValueError):
         rerank.reject_low(con, cfg, "pl-t", log=lambda m: None)
+
+
+def test_rerank_region_outline_limits_register_rules(con, tmp_path, monkeypatch):
+    from pvmapper.ground import rerank
+    rerank.schema(con)
+    monkeypatch.setattr(inv, "workdir", lambda c, r: str(tmp_path))
+    (tmp_path / "region.poly").write_text("r\n1\n  12.9 52.2\n  13.12 52.2\n  13.12 52.4\n  12.9 52.4\nEND\nEND\n")
+    cfg = {"ground_regions": {"de-t": {"cc": "DE", "name": "T", "register": "mastr"}}}
+    inside, outside = sq(13.0, 52.3, 200), sq(13.2, 52.3, 200)              # 13.2 lies across the border
+    store.upsert(con, [_row("ff-de-s2-in", land="DE", region="de-t", herkunft="suche", geom_zaun=inside, quellen={"nachpruefung": {"wert": 0.01}}),
+                       _row("ff-de-s2-out", land="DE", region="de-t", herkunft="suche", geom_zaun=outside, quellen={"nachpruefung": {"wert": 0.01}})])
+    assert rerank.reject_low(con, cfg, "de-t", log=lambda m: None) == 1
+    assert dict(con.execute("SELECT id, pruefstatus FROM freiflaeche").fetchall())["ff-de-s2-out"] == "kandidat"

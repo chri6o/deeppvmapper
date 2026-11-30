@@ -354,18 +354,28 @@ def _store_group(con, region, month, group, path, win):
 
 # -- labels ------------------------------------------------------------------------------------------------------------
 
+def region_sql(cfg: dict, region: str, col: str) -> str:
+    """SQL condition: centroid of `col` inside the region outline (region.poly of the inventory); TRUE without an outline"""
+    path = os.path.join(inventory.workdir(cfg, region), "region.poly")
+    if not os.path.exists(path):
+        return "TRUE"
+    g = inventory.read_poly(open(path).read()).simplify(0.001)
+    return f"ST_Within(ST_Centroid({col}), ST_GeomFromText('{g.wkt}', 4326))"
+
+
 def labels(con, cfg: dict, region: str, month: str) -> dict:
     """MaStR (DE) or hand review (PL) → label per polygon; see module text"""
     start, _ = coarse.window(month, int(cfg.get("ground_scan_months", 3)))
     reg = inventory.regions(cfg)[region]
     con.execute("UPDATE ground_scan_poly SET label = NULL, label_src = NULL WHERE region = %s AND month = %s", [region, month])
     if reg.get("register") == "mastr":
-        con.execute("""
-          UPDATE ground_scan_poly p SET label = 1, label_src = 'mastr' WHERE region = %s AND month = %s AND EXISTS (
+        inside = region_sql(cfg, region, "p.geom")        # the scan tiles reach over the border: Poland has no MaStR
+        con.execute(f"""
+          UPDATE ground_scan_poly p SET label = 1, label_src = 'mastr' WHERE region = %s AND month = %s AND {inside} AND EXISTS (
             SELECT 1 FROM ground_register r WHERE r.source = 'mastr' AND r.geom IS NOT NULL AND r.start_date < %s
               AND ST_DWithin(p.geom::geography, r.geom::geography, %s))""", [region, month, start, UNIT_IN_M])
-        con.execute("""
-          UPDATE ground_scan_poly p SET label = 0, label_src = 'mastr' WHERE region = %s AND month = %s AND label IS NULL
+        con.execute(f"""
+          UPDATE ground_scan_poly p SET label = 0, label_src = 'mastr' WHERE region = %s AND month = %s AND label IS NULL AND {inside}
             AND NOT EXISTS (SELECT 1 FROM ground_register r WHERE r.source = 'mastr' AND r.geom IS NOT NULL
                             AND ST_DWithin(p.geom::geography, r.geom::geography, %s))
             AND NOT EXISTS (SELECT 1 FROM freiflaeche f WHERE f.herkunft <> 'suche' AND f.pruefstatus <> 'verworfen'
@@ -496,10 +506,11 @@ def reject_low(con, cfg: dict, region: str, max_score: float = 0.1, log=print) -
         raise ValueError("Automatisches Verwerfen nur mit vollständigem Register (Deutschland).")
     entry = json.dumps([{"aktion": "discard", "von": "nachpruefung", "neu": {"pruefstatus": "verworfen", "verwurf_grund": "modell:nachpruefung"},
                          "notiz": f"Nachprüf-Modell unter {max_score:g}, keine MaStR-Einheit ≤ 300 m"}], ensure_ascii=False)
-    n = con.execute("""
+    inside = region_sql(cfg, region, "f.geom_zaun")          # only inside the region: across the border there is no MaStR
+    n = con.execute(f"""
       UPDATE freiflaeche f SET pruefstatus = 'verworfen', verwurf_grund = 'modell:nachpruefung', updated_at = now(),
-             historie = historie || jsonb_set(%s::jsonb, '{0,zeit}', to_jsonb(now()::text))
-      WHERE region = %s AND herkunft = 'suche' AND pruefstatus = 'kandidat' AND wartet_auf IS NULL
+             historie = historie || jsonb_set(%s::jsonb, '{{0,zeit}}', to_jsonb(now()::text))
+      WHERE region = %s AND herkunft = 'suche' AND pruefstatus = 'kandidat' AND wartet_auf IS NULL AND {inside}
         AND (quellen->'nachpruefung'->>'wert')::real < %s
         AND NOT EXISTS (SELECT 1 FROM ground_register r WHERE r.source = 'mastr' AND r.geom IS NOT NULL
                         AND r.geom && ST_Expand(f.geom_zaun, 0.006) AND ST_DWithin(f.geom_zaun::geography, r.geom::geography, 300))""",

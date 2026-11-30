@@ -213,8 +213,10 @@ function groundOrtho() {
   const cc = (S.gRegions?.regions?.[$("#g-region").value] || {}).cc;
   const c = map.getCenter();
   const inBox = (s) => !s.bbox || (c.lng >= s.bbox[0] && c.lat >= s.bbox[1] && c.lng <= s.bbox[2] && c.lat <= s.bbox[3]);
-  const cands = S.sources.filter((s) => s.country === cc && s.enabled !== false).sort((a, b) => a.priority - b.priority);
-  const src = cands.find(inBox) || cands[0];
+  // the region's country first, then any other source covering the centre (the scan tiles reach across the border, e.g.
+  // Brandenburg finds east of the Oder need the Polish orthophoto)
+  const all = S.sources.filter((s) => s.enabled !== false && !s.alt_of).sort((a, b) => (a.country !== cc) - (b.country !== cc) || a.priority - b.priority);
+  const src = all.find(inBox) || all.find((s) => s.country === cc);
   if ($("#g-ortho").checked && src) { if (S.srcLayer?.srcId !== src.id) { showSource(src.id); if (S.srcLayer) S.srcLayer.srcId = src.id; } }
   else if (!$("#g-ortho").checked && S.srcLayer) { map.removeLayer(S.srcLayer); layerCtl.removeLayer(S.srcLayer); S.srcLayer = null; }
 }
