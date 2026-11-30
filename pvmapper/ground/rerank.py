@@ -111,6 +111,18 @@ def _dist_m(g, tree, items) -> float:
     return min(50000.0, items[i].distance(c) * 111320 / math.sqrt(k))       # rough metres (enough for a log feature)
 
 
+def in_core(g_wgs, tile_id: str, km: float) -> bool:
+    """the scan tiles overlap by their 100-m margin, so a plant on a tile border is traced twice (Wielkopolskie: 557 of 2,740
+    polygons were doubles): a polygon belongs to the tile whose core (EPSG:3035 grid cell) holds its centroid"""
+    import re
+    m = re.match(r"E(-?\d+)N(-?\d+)$", tile_id)
+    if not m:
+        return True
+    c = geo.reproject(g_wgs.centroid, "EPSG:4326", "EPSG:3035")
+    x0, y0, s = int(m.group(1)) * 1000, int(m.group(2)) * 1000, km * 1000
+    return x0 <= c.x < x0 + s and y0 <= c.y < y0 + s
+
+
 def scan_dir(cfg: dict, region: str, month: str) -> str:
     return os.path.join(inventory.workdir(cfg, region), "scan", month)
 
@@ -127,12 +139,13 @@ def polys(con, cfg: dict, region: str, month: str, log=print) -> int:
     subs, lines = power_lines(pbf, os.path.join(base, "rerank")) if pbf else ([], [])
     st, lt = (STRtree(subs) if subs else None), (STRtree(lines) if lines else None)
     min_m2 = float(cfg.get("ground_min_ha", 0.5)) * 1e4
+    km = float(cfg.get("ground_tile_km", 20))
     rows, idx = [], 0
     for t in tifs:
         arr, aff, crs = coarse.read_geotiff(os.path.join(d, t))
         pv = np.nan_to_num(arr[0] if arr.ndim == 3 else arr, nan=0.0)
         wc = arr[1] if arr.ndim == 3 and arr.shape[0] > 1 else None
-        ps = [g for g in coarse.polygons(pv, aff, crs) if geo.ground_area_m2(g) >= min_m2]
+        ps = [g for g in coarse.polygons(pv, aff, crs) if geo.ground_area_m2(g) >= min_m2 and in_core(g, t[:-4], km)]
         if not ps:
             continue
         bld = inventory.extract_buildings(pbf, os.path.join(base, "rerank", t[:-4]), ps) if pbf else []
@@ -197,29 +210,29 @@ def _months(start: str, end: str) -> list[str]:
     return out
 
 
-def geometries(items: list[tuple[str, object]], tol_m: float = 5, inner_m: float = 30, outer_m: float = 150,
-               gap_m: float = 5) -> dict:
-    """polygon i at 2i, its ring at 2i+1. The outlines are simplified to `tol_m` first (pixel-traced, hundreds of vertices;
-    150 raw ones exceeded the request size, 413), made valid and snapped to 1e-6°; the rings are cut from the *simplified*
-    polygons with a gap of `gap_m` to every polygon of the group, so no two edges nearly coincide (openEO stopped with
-    'topology exception … intersection between two polygons' when ring and neighbour were simplified separately)."""
+def geometries(items: list[tuple[str, object]], tol_m: float = 5, inner_m: float = 30, outer_m: float = 150) -> dict:
+    """polygon i at 2i, its ring at 2i+1 (WGS84). Worked in EPSG:3035 on a 0.1-m grid: outlines simplified to `tol_m`
+    (pixel-traced, hundreds of vertices; 150 raw ones exceeded the request size, 413) and made valid; the ring is the band up
+    to `outer_m` around the polygon minus `inner_m` around *every* polygon of the group – one overlay, no nearly coinciding
+    edges (openEO stopped with 'topology exception … intersection between two polygons', GEOS locally with 'ring edge
+    missing' / 'unable to assign free hole' when rings were cut in degrees)."""
     import shapely
-    from shapely.ops import unary_union
-    deg = 1 / 111320
-    clean = lambda x: _polygonal(shapely.set_precision(shapely.make_valid(x), 1e-6))          # noqa: E731
+    G = 0.1
+    clean = lambda x: _polygonal(shapely.set_precision(shapely.make_valid(x), G))           # noqa: E731
     polys = []
     for fid, g in items:
-        x = clean(g.simplify(tol_m * deg, preserve_topology=True)) or clean(g.convex_hull)
-        polys.append((fid, x))
-    k = 1 / max(math.cos(math.radians(polys[0][1].centroid.y)), 0.2) if polys else 1
-    allf = unary_union([x for _, x in polys]).buffer(gap_m * deg * k)
+        m = geo.reproject(g, "EPSG:4326", "EPSG:3035")
+        polys.append((fid, clean(m.simplify(tol_m, preserve_topology=True)) or clean(m.convex_hull)))
+    keep_out = shapely.set_precision(shapely.union_all([x.buffer(inner_m, 4) for _, x in polys], grid_size=G), G)
     feats = []
     for fid, x in polys:
-        r = x.buffer(outer_m * deg * k, 4).difference(x.buffer(inner_m * deg * k, 4)).difference(allf)
-        r = clean(r.simplify(tol_m * deg)) or clean(x.centroid.buffer(outer_m * deg * k, 4).difference(allf)) \
-            or x.centroid.buffer(deg)
-        feats.append({"type": "Feature", "properties": {"fid": fid, "teil": "flaeche"}, "geometry": x.__geo_interface__})
-        feats.append({"type": "Feature", "properties": {"fid": fid, "teil": "ring"}, "geometry": r.__geo_interface__})
+        r = clean(shapely.difference(clean(x.buffer(outer_m, 4)), keep_out, grid_size=G))
+        r = clean(r.simplify(tol_m)) if r is not None else None
+        r = r or x.centroid.buffer(10, 4)
+        for teil, y in (("flaeche", x), ("ring", r)):
+            w = shapely.set_precision(geo.reproject(y, "EPSG:3035", "EPSG:4326"), 1e-7)
+            feats.append({"type": "Feature", "properties": {"fid": fid, "teil": teil},
+                          "geometry": (_polygonal(shapely.make_valid(w)) or w).__geo_interface__})
     return {"type": "FeatureCollection", "features": feats}
 
 

@@ -891,3 +891,12 @@ def test_rerank_rings_keep_a_gap_to_all_polygons():
     for f in fc["features"][1::2]:
         r = shape(f["geometry"])
         assert r.is_valid and all(r.distance(p) > 3e-5 for p in polys)          # ≥ ~3 m apart
+
+
+def test_rerank_polygon_on_tile_border_counts_once():
+    from pvmapper import geo
+    from pvmapper.ground import rerank
+    ts = coarse.tiles(box(16.9, 52.0, 17.3, 52.25), 20)
+    x0, y0 = (int(v) * 1000 for v in ts[0]["id"][1:].split("N"))
+    g = geo.reproject(box(x0 + 500, y0 + 500, x0 + 900, y0 + 900), "EPSG:3035", "EPSG:4326")
+    assert sum(rerank.in_core(g, t["id"], 20) for t in ts) == 1
