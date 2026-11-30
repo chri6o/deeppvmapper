@@ -76,7 +76,11 @@ def geometries(fences: list[tuple[str, object]]) -> dict:
 def build(conn, fc: dict, start: str, end: str, extent: str = "geojson"):
     """extent 'bbox': load the bounding box of the group (cost grows with the box: 18.11.2026 about 5 credits per 10-km cell and
     year); 'geojson': pass the polygons as spatial extent, so only data under them is loaded"""
-    ext = fc if extent == "geojson" else _bbox(fc)
+    if extent == "geojson":                     # boxes around the features, unioned locally (rerank.extent): passing the
+        from .rerank import extent as _boxes     # features made the backend fail on rings sharing edges (topology exception)
+        ext = _boxes(fc)
+    else:
+        ext = _bbox(fc)
     s2 = conn.load_collection("SENTINEL2_L2A", spatial_extent=ext, temporal_extent=[start, end], bands=BANDS + ["SCL"],
                               max_cloud_cover=80)
     scl = s2.band("SCL")
@@ -362,7 +366,8 @@ def run(job, cfg: dict):
                 results[i] = open(out).read()
                 job.step()
                 continue
-            fc = geometries(groups[i])
+            from .rerank import geometries as _clean_geoms              # simplified, valid, non-overlapping (413/topology)
+            fc = _clean_geoms(groups[i])
             bj = coarse.retry(lambda: build(conn, fc, start, end, extent).create_job(title=f"pvmapper Baudatum {key} {i}", out_format="JSON"),
                               job, "Auftrag anlegen")
             coarse.retry(bj.start, job, "Auftrag starten")
