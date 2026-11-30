@@ -23,7 +23,17 @@ const S = { info: null, sources: [], input: null, jobs: [], job: null, poll: nul
 // ------------------------------------------------------------------ map
 const map = L.map("map", { zoomControl: true }).setView([51.2, 10.4], 6);
 const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 21, maxNativeZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
-const layerCtl = L.control.layers({ "OpenStreetMap": osm }, {}, { collapsed: true }).addTo(map);
+// satellite fallbacks where no official orthophoto loads (or as a second look): Esri World Imagery (high resolution,
+// display only, attribution required) and EOX Sentinel-2 cloudless 2023 (10 m, CC BY-NC-SA 4.0)
+const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+  { maxZoom: 21, maxNativeZoom: 19, attribution: "Satellit: Esri, Maxar, Earthstar Geographics" });
+const s2c = L.tileLayer("https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2023_3857/default/g/{z}/{y}/{x}.jpg",
+  { maxZoom: 21, maxNativeZoom: 15, attribution: "Sentinel-2 cloudless 2023 by EOX (s2maps.eu, enthält modifizierte Copernicus-Sentinel-Daten)" });
+const BASES = { osm, sat, s2: s2c };
+const layerCtl = L.control.layers({ "Karte (OpenStreetMap)": osm, "Satellit (Esri)": sat, "Sentinel-2 wolkenfrei (EOX)": s2c }, {}, { collapsed: true }).addTo(map);
+function setBase(key) {
+  for (const [k, l] of Object.entries(BASES)) { if (k === key) { if (!map.hasLayer(l)) l.addTo(map).bringToBack(); } else if (map.hasLayer(l)) map.removeLayer(l); }
+}
 const dataLayer = L.geoJSON(null, {
   style: (f) => f.properties.kind === "pv" ? { color: "#e11d48", weight: 1, fillOpacity: .55 }
     : f.properties.status === "pv" ? { color: "#f2b705", weight: 2, fillOpacity: .15 }
@@ -207,18 +217,21 @@ async function loadGround(fit, keepView) {
   groundOrtho();
 }
 function groundOrtho() {
+  // background of the ground tab: official orthophoto of the source covering the map centre (country of the region first,
+  // then neighbours – the scan tiles reach across borders), satellite underneath as fallback where none loads
   if (currentTab() !== "ground") return;
-  // the source that covers the map centre (by priority); in Germany each state has its own (the first DE source by priority
-  // was NRW, so Brandenburg and Saxony-Anhalt showed no imagery)
+  const mode = $("#g-bg").value;
+  setBase(mode === "osm" ? "osm" : mode === "s2" ? "s2" : "sat");
   const cc = (S.gRegions?.regions?.[$("#g-region").value] || {}).cc;
   const c = map.getCenter();
   const inBox = (s) => !s.bbox || (c.lng >= s.bbox[0] && c.lat >= s.bbox[1] && c.lng <= s.bbox[2] && c.lat <= s.bbox[3]);
-  // the region's country first, then any other source covering the centre (the scan tiles reach across the border, e.g.
-  // Brandenburg finds east of the Oder need the Polish orthophoto)
-  const all = S.sources.filter((s) => s.enabled !== false && !s.alt_of).sort((a, b) => (a.country !== cc) - (b.country !== cc) || a.priority - b.priority);
-  const src = all.find(inBox) || all.find((s) => s.country === cc);
-  if ($("#g-ortho").checked && src) { if (S.srcLayer?.srcId !== src.id) { showSource(src.id); if (S.srcLayer) S.srcLayer.srcId = src.id; } }
-  else if (!$("#g-ortho").checked && S.srcLayer) { map.removeLayer(S.srcLayer); layerCtl.removeLayer(S.srcLayer); S.srcLayer = null; }
+  const altIds = new Set(S.sources.flatMap((s) => s.alt || []));        // older flights only serve the cross-check
+  const all = S.sources.filter((s) => s.enabled !== false && !altIds.has(s.id)).sort((a, b) => (a.country !== cc) - (b.country !== cc) || a.priority - b.priority);
+  const src = (mode === "auto" || mode === "ortho") ? all.find(inBox) : null;
+  if (src) { if (S.srcLayer?.srcId !== src.id) { showSource(src.id, true); if (S.srcLayer) S.srcLayer.srcId = src.id; } }
+  else if (S.srcLayer) { map.removeLayer(S.srcLayer); layerCtl.removeLayer(S.srcLayer); S.srcLayer = null; }
+  if (mode === "ortho" && src) setBase(null);                       // only the orthophoto: no satellite underneath
+  $("#g-bg-src").textContent = src ? src.name : (mode === "auto" || mode === "ortho") ? "kein Luftbild hier – Satellit" : "";
 }
 const Z_COL = ["#2563eb", "#ea580c", "#16a34a", "#7c3aed", "#dc2626", "#0891b2", "#a16207"];
 async function loadZubau() {
@@ -276,7 +289,7 @@ async function initGround() {
     const d = new Date(); d.setMonth(d.getMonth() - 1); $("#g-month").value = d.toISOString().slice(0, 7);
     ["#g-region", "#g-filter", "#g-status", "#g-register"].forEach((q) => $(q).onchange = () => loadGround(q === "#g-region"));
     $("#g-next").onclick = groundNext;
-    $("#g-ortho").onchange = groundOrtho;
+    $("#g-bg").onchange = groundOrtho;
     map.on("moveend", groundOrtho);                     // another state's imagery when the view moves across a border
     $("#g-reload").onclick = () => loadGround(false);
     const start = async (kind, params) => {
@@ -431,14 +444,15 @@ function sourceLayer(src) {
   if (src.type === "xyz") return L.tileLayer(src.url.replace("{z}", "{z}").replace("{y}", "{y}").replace("{x}", "{x}"), { maxZoom: 21, maxNativeZoom: src.max_zoom, attribution: src.attribution });
   return L.tileLayer.wms(src.url, { layers: src.layers, format: "image/jpeg", transparent: false, version: "1.3.0", maxZoom: 22, attribution: src.attribution });
 }
-function showSource(id) {
+function showSource(id, keepView) {
   const src = S.sources.find((s) => s.id === id);
   if (S.srcLayer) { map.removeLayer(S.srcLayer); layerCtl.removeLayer(S.srcLayer); }
   S.srcLayer = sourceLayer(src);
   if (!S.srcLayer) return;
   S.srcLayer.addTo(map); layerCtl.addOverlay(S.srcLayer, "Luftbild: " + src.name);
   dataLayer.bringToFront();
-  if (src.bbox && !map.getBounds().intersects(L.latLngBounds([src.bbox[1], src.bbox[0]], [src.bbox[3], src.bbox[2]])))
+  if (typeof groundLayer !== "undefined" && map.hasLayer(groundLayer)) groundLayer.bringToFront();
+  if (!keepView && src.bbox && !map.getBounds().intersects(L.latLngBounds([src.bbox[1], src.bbox[0]], [src.bbox[3], src.bbox[2]])))
     map.fitBounds([[src.bbox[1], src.bbox[0]], [src.bbox[3], src.bbox[2]]]);
 }
 

@@ -469,11 +469,12 @@ sources:
 
   # ---------------------------------------------------------------- Poland
   pl-gugik:
-    name: "PL · Ortofotomapa (GUGiK, Standardauflösung)"
+    name: "PL · Ortofotomapa (GUGiK, hohe Auflösung)"
     country: PL
     region: Polska
     type: wms
-    url: https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution
+    # StandardResolution stopped answering (30.11.2026: no response within 60 s); HighResolution answers in < 1 s
+    url: https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/HighResolution
     layers: Raster
     crs: EPSG:2180
     native_resolution_m: 0.25

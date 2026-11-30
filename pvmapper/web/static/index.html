@@ -276,7 +276,14 @@
         <option value="ohne">ohne MaStR-Einheit</option><option value="mit">mit MaStR-Einheit</option></select>
     </div>
     <div class="row">
-      <label><input type="checkbox" id="g-ortho" checked> Orthofoto</label>
+      <select id="g-bg" title="Hintergrund der Karte">
+        <option value="auto" selected>Hintergrund: Luftbild, sonst Satellit</option>
+        <option value="ortho">nur Luftbild (amtlich)</option>
+        <option value="sat">Satellit (Esri World Imagery)</option>
+        <option value="s2">Sentinel-2 wolkenfrei (EOX, 10 m)</option>
+        <option value="osm">Karte (OpenStreetMap)</option>
+      </select>
+      <span id="g-bg-src" class="muted small"></span>
       <button id="g-next" class="primary small" title="nächste ungeprüfte Fläche der Liste öffnen (Taste N)">Nächste →</button>
       <button id="g-reload" class="secondary small" title="neu laden">↻</button>
     </div>
