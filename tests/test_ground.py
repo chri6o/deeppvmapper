@@ -909,3 +909,22 @@ def test_rerank_extent_is_union_of_boxes():
     ex = rerank.extent(fc)
     g = shape(ex["features"][0]["geometry"])
     assert len(ex["features"]) == 1 and g.is_valid and all(g.contains(shape(f["geometry"])) for f in fc["features"])
+
+
+def test_mastr_auto_confirm_candidates(con):
+    g1, g2, g3 = sq(13.0, 52.3, 200), sq(13.1, 52.3, 200), sq(13.2, 52.3, 200)
+    store.upsert(con, [_row("ff-de-s2-a", land="DE", region="bb", herkunft="suche", geom_zaun=g1, first_seen="2026-09-01"),
+                       _row("ff-de-s2-b", land="DE", region="bb", herkunft="suche", geom_zaun=g2, first_seen="2026-09-01"),
+                       _row("ff-de-s2-c", land="DE", region="bb", herkunft="suche", geom_zaun=g3, first_seen="2026-09-01")])
+    con.execute("UPDATE freiflaeche SET pruefstatus = 'verworfen' WHERE id = 'ff-de-s2-c'")      # hand review stays
+    units = [{"unit_id": "SEEa", "brutto_kw": 5000, "start_date": "2024-04-01", "lonlat": tuple(g1.centroid.coords[0]), "geom_kind": "einheit"},
+             {"unit_id": "SEEb", "brutto_kw": 5000, "start_date": "2026-11-01", "lonlat": tuple(g2.centroid.coords[0]), "geom_kind": "einheit"},
+             {"unit_id": "SEEc", "brutto_kw": 5000, "start_date": "2020-01-01", "lonlat": tuple(g3.centroid.coords[0]), "geom_kind": "einheit"}]
+    greg.save(con, "mastr", "bb", units)
+    assert greg.auto_confirm(con, "bb") == 1                              # b: unit only after the window
+    st = dict(con.execute("SELECT id, pruefstatus FROM freiflaeche").fetchall())
+    assert st == {"ff-de-s2-a": "gegenprobe_bestaetigt", "ff-de-s2-b": "kandidat", "ff-de-s2-c": "verworfen"}
+    h = con.execute("SELECT historie FROM freiflaeche WHERE id = 'ff-de-s2-a'").fetchone()[0]
+    assert h[-1]["von"] == "mastr" and h[-1]["zeit"]
+    ohne = store.features(con, "NOT " + greg.NEAR_SQL.format(date=""))
+    assert ohne["features"] == []                                         # all three have a unit nearby

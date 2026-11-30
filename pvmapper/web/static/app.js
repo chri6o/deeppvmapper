@@ -152,6 +152,7 @@ async function loadGround(fit, keepView) {
   const qs = new URLSearchParams({ region });
   if (h) qs.set("herkunft", h);
   if (st0) qs.set("pruefstatus", st0);
+  if ($("#g-register")?.value) qs.set("register", $("#g-register").value);
   let fc, st;
   try { [fc, st] = await Promise.all([api("/api/ground/features?" + qs), api("/api/ground/stats?region=" + encodeURIComponent(region))]); }
   catch (e) { $("#g-stats").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
@@ -247,7 +248,7 @@ async function initGround() {
     S.gRegions = await api("/api/ground/regions");
     $("#g-region").innerHTML = Object.entries(S.gRegions.regions).map(([k, r]) => `<option value="${esc(k)}"${k === S.gRegions.pilot ? " selected" : ""}>${esc(r.name)} (${esc(r.cc)})</option>`).join("");
     const d = new Date(); d.setMonth(d.getMonth() - 1); $("#g-month").value = d.toISOString().slice(0, 7);
-    ["#g-region", "#g-filter", "#g-status"].forEach((q) => $(q).onchange = () => loadGround(q === "#g-region"));
+    ["#g-region", "#g-filter", "#g-status", "#g-register"].forEach((q) => $(q).onchange = () => loadGround(q === "#g-region"));
     $("#g-next").onclick = groundNext;
     $("#g-ortho").onchange = groundOrtho;
     map.on("moveend", groundOrtho);                     // another state's imagery when the view moves across a border

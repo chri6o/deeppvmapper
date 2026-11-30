@@ -202,6 +202,23 @@ def match_mastr(con, region: str, max_m: float = 100) -> dict:
     return {"einheiten": tot, "zugeordnet": n[0], "flaechen": n[1]}
 
 
+NEAR_SQL = ("EXISTS (SELECT 1 FROM ground_register r WHERE r.source = 'mastr' AND r.geom IS NOT NULL "
+            "AND r.geom && ST_Expand(freiflaeche.geom_zaun, 0.002) AND ST_DWithin(freiflaeche.geom_zaun::geography, r.geom::geography, 100)"
+            "{date})")
+
+
+def auto_confirm(con, region: str) -> int:
+    """candidates of the coarse search with a MaStR unit on open land inside or ≤ 100 m, in operation before the month they
+    were first seen in → 'gegenprobe_bestaetigt' (decision Christoph 30.11.2026). Hand reviews are never touched."""
+    near = NEAR_SQL.format(date=" AND r.start_date <= freiflaeche.first_seen + interval '1 month'")
+    entry = json.dumps([{"aktion": "confirm", "von": "mastr", "neu": {"pruefstatus": "gegenprobe_bestaetigt"},
+                         "notiz": "MaStR-Freiflächeneinheit ≤ 100 m, in Betrieb vor dem Suchfenster"}], ensure_ascii=False)
+    return con.execute(f"""
+      UPDATE freiflaeche SET pruefstatus = 'gegenprobe_bestaetigt', updated_at = now(),
+             historie = historie || jsonb_set(%s::jsonb, '{{0,zeit}}', to_jsonb(now()::text))
+      WHERE region = %s AND herkunft = 'suche' AND pruefstatus = 'kandidat' AND {near}""", [entry, region]).rowcount
+
+
 def pairs(con, region: str) -> list[dict]:
     """fences with matched MaStR units: gross capacity (DC) summed per fence, first commissioning year"""
     rows = con.execute("""
@@ -309,6 +326,9 @@ def run(job, cfg: dict):
         units = parse_mastr(zp, reg["register_area"], job.log)
         save(con, "mastr", key, units)
         m = match_mastr(con, key)
+        n_auto = auto_confirm(con, key)
+        job.log(f"MaStR: {n_auto} Kandidaten der Grobsuche mit Freiflächeneinheit ≤ 100 m als „bestätigt (Gegenprobe)“ markiert")
+        out["auto_bestaetigt"] = n_auto
         ps = pairs(con, key)
         cal = calibrate(ps)
         ev = evaluate(ps, cal, capacity.conf(cfg), None)
