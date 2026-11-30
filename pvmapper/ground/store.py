@@ -127,7 +127,7 @@ def stats(con, region: str | None = None) -> dict:
 
 
 TYPES = ("fest_sued", "fest_ost_west", "tracker", "agri_vertikal", "floating", "unbekannt")
-REASONS = ("keine_pv", "gewaechshaus", "baustelle", "dach", "doppelt", "sonstiges")
+REASONS = ("keine_pv", "acker", "wiese", "brache", "see", "gewaechshaus", "baustelle", "dach", "doppelt", "sonstiges")
 
 
 def review(con, fid: str, action: str, reason: str | None = None, typ: str | None = None, note: str | None = None) -> dict:

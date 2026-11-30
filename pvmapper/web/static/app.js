@@ -95,14 +95,15 @@ function groundPopup(p) {
 const G_METHOD = { modulflaeche: "Modulfläche × Wirkungsgrad nach Baujahr", zaunflaeche: "Zaunfläche × Leistungsdichte nach Typ und Baujahr",
   zaunflaeche_kalibriert: "Zaunfläche × Leistungsdichte (mit MaStR kalibriert)", s2_polygon: "Sentinel-2-Fläche × Leistungsdichte (grob)" };
 const G_TYPES = { fest_sued: "fest, Süd", fest_ost_west: "fest, Ost-West", tracker: "Tracker", agri_vertikal: "Agri-PV vertikal", floating: "Floating", unbekannt: "unbekannt" };
-const G_REASONS = { keine_pv: "keine PV", gewaechshaus: "Gewächshaus/Folie", baustelle: "Baustelle ohne Module", dach: "Dachanlage", doppelt: "doppelt erfasst", sonstiges: "sonstiges" };
+const G_REASONS = { keine_pv: "keine PV", acker: "Acker", wiese: "Wiese", brache: "Brachland", see: "See / Gewässer", gewaechshaus: "Gewächshaus/Folie", baustelle: "Baustelle ohne Module", dach: "Dachanlage", doppelt: "doppelt erfasst", sonstiges: "sonstiges" };
 const G_STATUS = { kandidat: "zu prüfen", manuell_geprueft: "bestätigt", gegenprobe_bestaetigt: "bestätigt (Gegenprobe)", verworfen: "verworfen" };
 // review panel (docs/freiflaechen.md › Prüfliste): only buttons, three groups by colour – confirm (green, with the type),
 // discard (red, with the reason), set aside (amber); every button has an icon and a key
 const G_TYPE_BTN = [["fest_sued", "▤", "Fest, Süd", "1"], ["fest_ost_west", "⋀", "Fest, Ost-West", "2"], ["tracker", "⟳", "Tracker", "3"],
   ["agri_vertikal", "‖", "Agri-PV vertikal", "4"], ["floating", "≈", "Floating", "5"]];
 const G_KEYS = Object.fromEntries(G_TYPE_BTN.map(([k, , , key]) => [k, key]));
-const G_REASON_BTN = [["keine_pv", "∅", "keine PV", "K"], ["gewaechshaus", "⌂", "Gewächshaus / Folie", "G"], ["baustelle", "⚒", "Baustelle", "B"],
+const G_REASON_BTN = [["acker", "≡", "Acker", "A"], ["wiese", "ᐯ", "Wiese", "W"], ["brache", "░", "Brachland", "F"], ["see", "≋", "See / Gewässer", "E"],
+  ["keine_pv", "∅", "keine PV", "K"], ["gewaechshaus", "⌂", "Gewächshaus / Folie", "G"], ["baustelle", "⚒", "Baustelle", "B"],
   ["dach", "▲", "Dachanlage", "D"], ["doppelt", "⧉", "doppelt", "X"], ["sonstiges", "?", "sonstiges", "S"]];
 function groundReviewHtml(p) {
   const last = (p.historie || []).slice(-1)[0], open = p.pruefstatus === "kandidat";

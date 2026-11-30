@@ -937,3 +937,9 @@ def test_review_no_image_sets_aside_and_reset_clears(con):
     assert store.features(con, "wartet_auf IS DISTINCT FROM 'luftbild'")["features"] == []
     r = store.review(con, "ff-de-s2-n", "reset")
     assert r["wartet_auf"] is None
+
+
+@pytest.mark.parametrize("reason", ["acker", "wiese", "brache", "see"])
+def test_review_discard_land_reasons(con, reason):
+    store.upsert(con, [_row("ff-de-s2-r", land="DE", region="bb", herkunft="suche")])
+    assert store.review(con, "ff-de-s2-r", "discard", reason=reason)["verwurf_grund"] == f"manuell:{reason}"
