@@ -928,3 +928,12 @@ def test_mastr_auto_confirm_candidates(con):
     assert h[-1]["von"] == "mastr" and h[-1]["zeit"]
     ohne = store.features(con, "NOT " + greg.NEAR_SQL.format(date=""))
     assert ohne["features"] == []                                         # all three have a unit nearby
+
+
+def test_review_no_image_sets_aside_and_reset_clears(con):
+    store.upsert(con, [_row("ff-de-s2-n", land="DE", region="bb", herkunft="suche")])
+    r = store.review(con, "ff-de-s2-n", "no_image")
+    assert (r["pruefstatus"], r["wartet_auf"]) == ("kandidat", "luftbild")
+    assert store.features(con, "wartet_auf IS DISTINCT FROM 'luftbild'")["features"] == []
+    r = store.review(con, "ff-de-s2-n", "reset")
+    assert r["wartet_auf"] is None

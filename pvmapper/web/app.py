@@ -468,9 +468,13 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
 
     @app.get("/api/ground/features")
     def ground_features(region: str | None = None, bbox: str | None = None, pruefstatus: str | None = None,
-                        herkunft: str | None = None, register: str | None = None, limit: int = 20000):
+                        herkunft: str | None = None, register: str | None = None, wartet: str | None = None, limit: int = 20000):
         from ..ground import register as greg, store as gstore
         w, a = ["TRUE"], []
+        if wartet == "ohne":                         # open candidates without the ones set aside (no imagery)
+            w.append("wartet_auf IS DISTINCT FROM 'luftbild'")
+        elif wartet == "luftbild":
+            w.append("wartet_auf = 'luftbild'")
         if register in ("mit", "ohne"):             # MaStR unit on open land ≤ 100 m (Germany)
             w.append(("" if register == "mit" else "NOT ") + greg.NEAR_SQL.format(date=""))
         if region:

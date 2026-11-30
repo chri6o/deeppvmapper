@@ -106,8 +106,10 @@ function groundReviewHtml(p) {
   return `<div class="g-review" data-id="${esc(p.id)}">` +
     `<div class="row g-types">${types}</div>` +
     `<div class="row">${open ? `<button class="primary small" data-act="confirm" title="Typ offen lassen (Enter)">✓ Bestätigen, Typ unklar</button>` : `<span class="muted">${esc(G_STATUS[p.pruefstatus] || "")}, Typ: ${esc(G_TYPES[p.typ] || p.typ)}</span>`}` +
+    `${open && p.wartet_auf !== "luftbild" ? `<button class="secondary small" data-act="no_image" title="Luftbild fehlt oder ist unbrauchbar: zurückstellen (Taste L)">Kein Luftbild, nicht prüfbar</button>` : ""}` +
+    `${p.wartet_auf === "luftbild" ? `<span class="muted">zurückgestellt: kein Luftbild</span>` : ""}` +
     `<select data-act="discard"><option value="">✗ Verwerfen …</option>${Object.entries(G_REASONS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>` +
-    `${!open ? `<button class="secondary small" data-act="reset" title="zurück auf „zu prüfen“">↺</button>` : ""}</div>` +
+    `${!open || p.wartet_auf ? `<button class="secondary small" data-act="reset" title="zurück auf „zu prüfen“">↺</button>` : ""}</div>` +
     `${last ? `<span class="muted">zuletzt: ${esc(last.aktion)} ${esc((last.zeit || "").replace("T", " ").slice(0, 16))}</span>` : ""}</div>`;
 }
 async function groundReview(id, action, extra = {}) {
@@ -115,10 +117,11 @@ async function groundReview(id, action, extra = {}) {
   catch (e) { toast("Fehler: " + e.message); return; }
   map.closePopup();
   const t = extra.typ ? ` (${G_TYPES[extra.typ]})` : "";
-  toast((action === "confirm" ? "Bestätigt" : action === "discard" ? "Verworfen" : action === "reset" ? "Zurückgesetzt" : "Typ gespeichert") + t);
+  toast((action === "confirm" ? "Bestätigt" : action === "discard" ? "Verworfen" : action === "reset" ? "Zurückgesetzt" :
+    action === "no_image" ? "Zurückgestellt (kein Luftbild)" : "Typ gespeichert") + t);
   S.gLast = id;
   await loadGround(false, true);
-  if (action === "confirm" || action === "discard") groundNext();
+  if (["confirm", "discard", "no_image"].includes(action)) groundNext();
 }
 map.on("popupopen", (e) => {
   const box = e.popup.getElement()?.querySelector(".g-review");
@@ -146,12 +149,15 @@ document.addEventListener("keydown", (e) => {
   const box = document.querySelector(`.g-review[data-id="${CSS.escape(S.gOpen)}"]`);
   if (typ && box) { e.preventDefault(); box.querySelector(`[data-typ="${typ}"]`)?.click(); }
   else if (e.key === "Enter" && box) { e.preventDefault(); box.querySelector('button[data-act="confirm"]:not([data-typ])')?.click(); }
+  else if ((e.key === "l" || e.key === "L") && box) { e.preventDefault(); box.querySelector('button[data-act="no_image"]')?.click(); }
 });
 async function loadGround(fit, keepView) {
   const region = $("#g-region").value, h = $("#g-filter").value, st0 = $("#g-status").value;
   const qs = new URLSearchParams({ region });
   if (h) qs.set("herkunft", h);
-  if (st0) qs.set("pruefstatus", st0);
+  if (st0) qs.set("pruefstatus", st0.split(":")[0]);
+  if (st0 === "kandidat") qs.set("wartet", "ohne");
+  else if (st0 === "kandidat:luftbild") qs.set("wartet", "luftbild");
   if ($("#g-register")?.value) qs.set("register", $("#g-register").value);
   let fc, st;
   try { [fc, st] = await Promise.all([api("/api/ground/features?" + qs), api("/api/ground/stats?region=" + encodeURIComponent(region))]); }

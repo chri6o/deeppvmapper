@@ -131,11 +131,12 @@ REASONS = ("keine_pv", "gewaechshaus", "baustelle", "dach", "doppelt", "sonstige
 
 
 def review(con, fid: str, action: str, reason: str | None = None, typ: str | None = None, note: str | None = None) -> dict:
-    """decision by hand: confirm | discard (reason) | type (typ) | reset → back to 'kandidat'. Logged in `historie`."""
-    row = con.execute("SELECT pruefstatus, typ, verwurf_grund FROM freiflaeche WHERE id = %s", [fid]).fetchone()
+    """decision by hand: confirm (typ) | discard (reason) | type (typ) | no_image (set aside: imagery missing) | reset → back to
+    'kandidat'. Logged in `historie`."""
+    row = con.execute("SELECT pruefstatus, typ, verwurf_grund, wartet_auf FROM freiflaeche WHERE id = %s", [fid]).fetchone()
     if row is None:
         raise KeyError(fid)
-    old = {"pruefstatus": row[0], "typ": row[1], "verwurf_grund": row[2]}
+    old = {"pruefstatus": row[0], "typ": row[1], "verwurf_grund": row[2], "wartet_auf": row[3]}
     if action == "confirm":                                 # optionally with the type: one click confirms and classifies
         new = {"pruefstatus": "manuell_geprueft", "verwurf_grund": None}
         if typ:
@@ -150,8 +151,10 @@ def review(con, fid: str, action: str, reason: str | None = None, typ: str | Non
         if typ not in TYPES:
             raise ValueError("unbekannter Typ")
         new = {"typ": typ}
+    elif action == "no_image":                              # imagery missing or unusable: stays a candidate, set aside
+        new = {"wartet_auf": "luftbild"}
     elif action == "reset":
-        new = {"pruefstatus": "kandidat", "verwurf_grund": None}
+        new = {"pruefstatus": "kandidat", "verwurf_grund": None, "wartet_auf": None}
     else:
         raise ValueError("unbekannte Aktion")
     entry = {"zeit": __import__("datetime").datetime.now().isoformat(timespec="seconds"), "aktion": action, "von": "manuell",
