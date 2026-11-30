@@ -96,17 +96,18 @@ def _bbox(fc: dict) -> dict:
     return {"west": b[0], "south": b[1], "east": b[2], "north": b[3]}
 
 
-def parse_result(text: str, n_geoms: int) -> dict[int, dict[str, list]]:
+def parse_result(text: str, n_geoms: int, n_bands: int | None = None) -> dict[int, dict[str, list]]:
     """openEO aggregate_spatial result (JSON {date: [[bands] per geometry]} or CSV date,feature_index,bands…) →
-    {geometry index: {YYYY-MM: [B02, B03, B04, B08, B11, B12]}}"""
+    {geometry index: {YYYY-MM: [B02, B03, B04, B08, B11, B12]}} (or the first `n_bands` bands, e.g. VV, VH)"""
+    nb = n_bands or len(BANDS)
     out: dict[int, dict[str, list]] = {i: {} for i in range(n_geoms)}
     t = text.lstrip()
     if t.startswith("{"):
         d = json.loads(t)
         for date, per in d.items():
             for i, vals in enumerate(per or []):
-                if vals and i < n_geoms and all(v is not None for v in vals[:len(BANDS)]):
-                    out[i][date[:7]] = [float(v) for v in vals[:len(BANDS)]]
+                if vals and i < n_geoms and all(v is not None for v in vals[:nb]):
+                    out[i][date[:7]] = [float(v) for v in vals[:nb]]
         return out
     rd = csv.DictReader(io.StringIO(text))
     for row in rd:
@@ -114,10 +115,10 @@ def parse_result(text: str, n_geoms: int) -> dict[int, dict[str, list]]:
         i = int(float(row.get("feature_index") or row.get("index") or 0))
         cols = [k for k in row if k not in ("date", "t", "feature_index", "index", "")]
         try:
-            vals = [float(row[k]) for k in cols[:len(BANDS)]]
+            vals = [float(row[k]) for k in cols[:nb]]
         except (TypeError, ValueError):
             continue
-        if len(vals) == len(BANDS) and i < n_geoms:
+        if len(vals) == nb and i < n_geoms:
             out[i][date[:7]] = vals
     return out
 

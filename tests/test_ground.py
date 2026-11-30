@@ -1101,3 +1101,16 @@ def test_fine_decide_grw():
     assert fine.decide(None, None, 0.5, None, None, "2026-09-01", g)["empfehlung"] == "bestaetigen"
     assert fine.decide("2020-05", 0.05, 0.5, None, "keine_aenderung", "2026-09-01", g)["empfehlung"] == "bestaetigen"  # photo older
     assert fine.decide("2024-05", 0.05, 0.5, None, None, "2026-09-01", g)["empfehlung"] == "pruefen"     # newer photo shows no PV
+
+
+def test_rerank_s1_features_and_parse():
+    import numpy as np
+    from pvmapper.ground import history, rerank
+    txt = json.dumps({"2026-07-01T00:00:00Z": [[0.2, 0.02], [0.05, 0.01]], "2026-08-01T00:00:00Z": [[0.25, 0.03], [0.05, 0.012]]})
+    res = history.parse_result(txt, 2, 2)
+    assert res[0]["2026-07"] == [0.2, 0.02] and len(res[1]) == 2
+    f = rerank.s1_features(res[0], res[1], ["2026-07", "2026-08", "2026-09"])
+    assert f["s1_n"] == 2 and f["s1_d_vv"] > 5 and -12 < f["s1_ratio"] < -8      # panels: ~6 dB brighter than the field
+    assert rerank.s1_features({}, {}, ["2026-07"]) == {"s1_n": 0}
+    m = rerank._matrix([{"s1_vv": -3.0}], ["s1_vv", "ndvi"])
+    assert m[0, 0] == -3.0 and np.isnan(m[0, 1])

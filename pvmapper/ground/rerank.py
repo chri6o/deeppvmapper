@@ -10,6 +10,8 @@ of a scan with a small gradient-boosting model:
    monthly medians of the scan window → NDVI, brightness and SWIR contrast to the surroundings, NDVI spread over the months.
    (The year before was dropped on 30.11.2026: a second job per group halved the speed, and it separates new from old plants,
    not PV from look-alikes.)
+   `s1`: the same for Sentinel-1 (VV/VH backscatter, sigma0) → level, contrast to the ring, VH/VV ratio and spread in dB;
+   radar sees the steel racks and is independent of clouds (step added 30.11.2026, polygons without it count as missing).
 3. Labels: Germany from the MaStR (units on open land are complete there): a polygon with a unit in operation before the window
    inside or ≤ 20 m → 1; no unit ≤ 300 m and no known plant → 0; anything else (construction, later units) is left out.
    Poland: Global Renewables Watch plants built before the window → 1 (grw.py); the polygons that overlap a plant checked by hand
@@ -39,7 +41,8 @@ FEATURES_SHAPE = ["log_ha", "rect", "compact", "elong", "holes", "orient", "bld_
 WC_KEYS = ["acker", "gras", "baum", "strauch", "bebaut", "kahl", "wasser", "feucht"]
 FEATURES_CTX = [f"wc_{k}" for k in WC_KEYS] + ["log_d_sub", "log_d_line"]
 FEATURES_S2 = ["ndvi", "ndvi_ring", "d_ndvi", "d_bright", "d_swir", "blue_nir", "ndvi_std", "n_months"]
-FEATURES = FEATURES_SHAPE + FEATURES_CTX + FEATURES_S2
+FEATURES_S1 = ["s1_vv", "s1_vh", "s1_d_vv", "s1_d_vh", "s1_ratio", "s1_vv_std"]
+FEATURES = FEATURES_SHAPE + FEATURES_CTX + FEATURES_S2 + FEATURES_S1
 UNIT_IN_M, UNIT_NEAR_M = 20, 300     # 20–100 m was half wrong by hand review (BB, 30.11.2026): unlabelled
 TARGET_RECALL = 0.9
 
@@ -202,6 +205,25 @@ def s2_features(fence: dict[str, list], ring: dict[str, list], window: list[str]
     return {k: (round(v, 4) if isinstance(v, float) else v) for k, v in out.items()}
 
 
+def s1_features(fence: dict[str, list], ring: dict[str, list], window: list[str]) -> dict:
+    """Sentinel-1 monthly medians (VV, VH, sigma0 linear) of polygon and ring → backscatter in dB and the contrast to the
+    surroundings. Panel rows on racks scatter strongly in VV (dihedral reflection, independent of clouds); fields, meadows
+    and greenhouses differ in level, VH/VV ratio and the change over the months."""
+    def db(x):
+        return 10 * math.log10(max(float(x), 1e-6))
+    w = [m for m in window if m in fence and m in ring and min(fence[m][:2] + ring[m][:2]) > 0]
+    if not w:
+        return {"s1_n": 0}
+    vv = [db(fence[m][0]) for m in w]
+    vh = [db(fence[m][1]) for m in w]
+    rvv = [db(ring[m][0]) for m in w]
+    rvh = [db(ring[m][1]) for m in w]
+    out = {"s1_vv": float(np.mean(vv)), "s1_vh": float(np.mean(vh)), "s1_d_vv": float(np.mean(vv) - np.mean(rvv)),
+           "s1_d_vh": float(np.mean(vh) - np.mean(rvh)), "s1_ratio": float(np.mean(vh) - np.mean(vv)),
+           "s1_vv_std": float(np.std(vv)) if len(vv) > 1 else 0.0, "s1_n": len(w)}
+    return {k: (round(v, 3) if isinstance(v, float) else v) for k, v in out.items()}
+
+
 def _months(start: str, end: str) -> list[str]:
     a, b = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
     out = []
@@ -261,24 +283,28 @@ def _polygonal(x):
     return MultiPolygon(ps) if ps else None
 
 
-def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 80) -> int:
-    """openEO: monthly band medians of every polygon and its ring in the scan window. One job per group, two groups at a time
-    (CDSE limit); results are stored under a key of the group's polygon ids, so a resumed run never mixes up groups; a group
-    that fails is split in two and tried again (once per half)."""
+SENSORS = {"s2": {"done_key": "n_months", "name": "Sentinel-2"}, "s1": {"done_key": "s1_n", "name": "Sentinel-1"}}
+
+
+def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 80, sensor: str = "s2") -> int:
+    """openEO: monthly band medians of every polygon and its ring in the scan window (sensor s2: optical bands, s1: radar
+    VV/VH). One job per group, two groups at a time (CDSE limit); results are stored under a key of the group's polygon ids,
+    so a resumed run never mixes up groups; a group that fails is split in two and tried again (once per half)."""
     import hashlib
+    sen = SENSORS[sensor]
     start, end = coarse.window(month, int(cfg.get("ground_scan_months", 3)))
     win = _months(start, end)
-    rows = con.execute("SELECT idx, ST_AsBinary(geom) FROM ground_scan_poly WHERE region = %s AND month = %s "
-                       "AND NOT feats ? 'n_months' ORDER BY idx", [region, month]).fetchall()
+    rows = con.execute(f"SELECT idx, ST_AsBinary(geom) FROM ground_scan_poly WHERE region = %s AND month = %s "
+                       f"AND NOT feats ? '{sen['done_key']}' ORDER BY idx", [region, month]).fetchall()
     items = [(str(i), wkb.loads(bytes(g))) for i, g in rows]
     if not items:
-        job.log("Sentinel-2-Merkmale: nichts zu tun")
+        job.log(f"{sen['name']}-Merkmale: nichts zu tun")
         return 0
-    d = os.path.join(inventory.workdir(cfg, region), "rerank", f"s2-{month}")
+    d = os.path.join(inventory.workdir(cfg, region), "rerank", f"{sensor}-{month}")
     os.makedirs(d, exist_ok=True)
     key = lambda g: hashlib.md5(",".join(i for i, _ in g).encode()).hexdigest()[:12]     # noqa: E731
     queue = [(g, 0) for g in history.spatial_groups(items, 1000, chunk)]
-    job.log(f"Sentinel-2-Merkmale für {len(items)} Flächen in {len(queue)} openEO-Aufträgen ({start} – {end})")
+    job.log(f"{sen['name']}-Merkmale für {len(items)} Flächen in {len(queue)} openEO-Aufträgen ({start} – {end})")
     conn = coarse.connect(cfg, job.log)
     par = max(1, min(int(cfg.get("ground_openeo_parallel", 2)), 2))
     pending, done = {}, 0
@@ -289,12 +315,13 @@ def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 80) -> int:
             g, depth = queue.pop(0)
             f = os.path.join(d, f"g-{key(g)}.json")
             if os.path.exists(f):
-                _store_group(con, region, month, g, f, win)
+                _store_group(con, region, month, g, f, win, sensor)
                 job.step()
                 continue
             fc = geometries(g)
-            bj = coarse.retry(lambda: build(conn, fc, start, end).create_job(
-                title=f"pvmapper Nachprüfung {region} {key(g)}", out_format="JSON"), job, "Auftrag anlegen")
+            make = build_s1 if sensor == "s1" else build
+            bj = coarse.retry(lambda: make(conn, fc, start, end).create_job(
+                title=f"pvmapper Nachprüfung {sensor} {region} {key(g)}", out_format="JSON"), job, "Auftrag anlegen")
             coarse.retry(bj.start, job, "Auftrag starten")
             pending[key(g)] = (bj, g, depth, f)
             time.sleep(6)
@@ -319,7 +346,7 @@ def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 80) -> int:
                 assets = coarse.retry(lambda: bj.get_results().get_assets(), job, f"Ergebnis {k}")
                 a = next((x for x in assets if x.name.endswith(".json")), assets[0])
                 coarse.retry(lambda: a.download(f), job, f"Download {k}")
-                _store_group(con, region, month, g, f, win)
+                _store_group(con, region, month, g, f, win, sensor)
                 pending.pop(k)
                 done += 1
                 job.step()
@@ -346,11 +373,19 @@ def build(conn, fc: dict, start: str, end: str):
     return m.aggregate_spatial(geometries=fc, reducer="mean")
 
 
-def _store_group(con, region, month, group, path, win):
-    res = history.parse_result(open(path).read(), 2 * len(group))
+def build_s1(conn, fc: dict, start: str, end: str):
+    """monthly VV/VH medians (sigma0, ellipsoid; no terrain flattening needed on the plains) of every feature of fc"""
+    s1c = conn.load_collection("SENTINEL1_GRD", spatial_extent=extent(fc), temporal_extent=[start, end], bands=["VV", "VH"])
+    m = s1c.sar_backscatter(coefficient="sigma0-ellipsoid").aggregate_temporal_period("month", reducer="median")
+    return m.aggregate_spatial(geometries=fc, reducer="mean")
+
+
+def _store_group(con, region, month, group, path, win, sensor="s2"):
+    res = history.parse_result(open(path).read(), 2 * len(group), 2 if sensor == "s1" else None)
     for k, (idx, _) in enumerate(group):
+        f = s1_features(res[2 * k], res[2 * k + 1], win) if sensor == "s1" else s2_features(res[2 * k], res[2 * k + 1], win, [])
         con.execute("UPDATE ground_scan_poly SET feats = feats || %s::jsonb WHERE region = %s AND month = %s AND idx = %s",
-                    [json.dumps(s2_features(res[2 * k], res[2 * k + 1], win, [])), region, month, int(idx)])
+                    [json.dumps(f), region, month, int(idx)])
 
 
 # -- labels ------------------------------------------------------------------------------------------------------------
@@ -400,8 +435,8 @@ def labels(con, cfg: dict, region: str, month: str) -> dict:
 
 # -- model -------------------------------------------------------------------------------------------------------------
 
-def _matrix(rows) -> np.ndarray:
-    return np.array([[(f.get(k) if f.get(k) is not None else np.nan) for k in FEATURES] for f in rows], dtype=float)
+def _matrix(rows, features: list[str] | None = None) -> np.ndarray:
+    return np.array([[(f.get(k) if f.get(k) is not None else np.nan) for k in (features or FEATURES)] for f in rows], dtype=float)
 
 
 def _recall_threshold(y, s, ha, target=TARGET_RECALL, min_ha=1.0) -> float:
@@ -486,7 +521,7 @@ def apply(con, cfg: dict, region: str, month: str, name: str, log=print) -> dict
                        [region, month]).fetchall()
     if not rows:
         raise RuntimeError("Keine Flächen mit Sentinel-2-Merkmalen (erst Schritte polys und s2).")
-    s = m["model"].predict_proba(_matrix([r[1] for r in rows]))[:, 1]
+    s = m["model"].predict_proba(_matrix([r[1] for r in rows], m.get("features")))[:, 1]
     with con.transaction():
         for (idx, _), v in zip(rows, s):
             con.execute("UPDATE ground_scan_poly SET score = %s, model = %s WHERE region = %s AND month = %s AND idx = %s",
@@ -529,7 +564,7 @@ def reject_low(con, cfg: dict, region: str, max_score: float = 0.1, log=print) -
 # -- job ---------------------------------------------------------------------------------------------------------------
 
 def run(job, cfg: dict):
-    """job kind 'ground_rerank': params step (polys | s2 | labels | train | apply | reject_low | all), regions (list) or region, month,
+    """job kind 'ground_rerank': params step (polys | s2 | s1 | labels | train | apply | reject_low | all), regions (list) or region, month,
     model (name for train/apply), chunk (polygons per openEO job, default 80)"""
     p = job.params
     regs = p.get("regions") or [p.get("region") or cfg.get("ground_pilot")]
@@ -545,6 +580,8 @@ def run(job, cfg: dict):
             out[f"{r}:flaechen"] = polys(con, cfg, r, month, job.log)
         if step in ("s2", "all"):
             s2(con, cfg, r, month, job, int(p.get("chunk") or 80))
+        if step in ("s1", "all") and not p.get("no_s1"):
+            s2(con, cfg, r, month, job, int(p.get("chunk") or 80), sensor="s1")
         if step in ("labels", "all", "train"):
             lab = labels(con, cfg, r, month)
             job.log(f"Labels {r}: " + ", ".join(f"{k} {v}" for k, v in sorted(lab.items())))
