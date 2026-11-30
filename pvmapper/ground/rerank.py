@@ -197,19 +197,29 @@ def _months(start: str, end: str) -> list[str]:
     return out
 
 
-def geometries(items: list[tuple[str, object]], tol_m: float = 5) -> dict:
-    """polygon i at 2i, its ring at 2i+1, simplified to `tol_m` (the pixel-traced outlines have hundreds of vertices; the
-    request carries the geometries twice, as extent and for the aggregation – 150 raw ones exceeded the size limit, 413)"""
+def geometries(items: list[tuple[str, object]], tol_m: float = 5, inner_m: float = 30, outer_m: float = 150,
+               gap_m: float = 5) -> dict:
+    """polygon i at 2i, its ring at 2i+1. The outlines are simplified to `tol_m` first (pixel-traced, hundreds of vertices;
+    150 raw ones exceeded the request size, 413), made valid and snapped to 1e-6°; the rings are cut from the *simplified*
+    polygons with a gap of `gap_m` to every polygon of the group, so no two edges nearly coincide (openEO stopped with
+    'topology exception … intersection between two polygons' when ring and neighbour were simplified separately)."""
     import shapely
-    deg = tol_m / 111320
+    from shapely.ops import unary_union
+    deg = 1 / 111320
+    clean = lambda x: _polygonal(shapely.set_precision(shapely.make_valid(x), 1e-6))          # noqa: E731
+    polys = []
+    for fid, g in items:
+        x = clean(g.simplify(tol_m * deg, preserve_topology=True)) or clean(g.convex_hull)
+        polys.append((fid, x))
+    k = 1 / max(math.cos(math.radians(polys[0][1].centroid.y)), 0.2) if polys else 1
+    allf = unary_union([x for _, x in polys]).buffer(gap_m * deg * k)
     feats = []
-    items = [(fid, _polygonal(shapely.make_valid(g)) or g.buffer(0)) for fid, g in items]
-    for (fid, g), r in zip(items, history.rings(items)):
-        for teil, x in (("flaeche", g), ("ring", r)):
-            x = _polygonal(shapely.set_precision(shapely.make_valid(x.simplify(deg, preserve_topology=True)), 1e-6))
-            if x is None:                                    # nothing left (a ring swallowed by neighbours): a tiny stand-in
-                x = g.centroid.buffer(deg)
-            feats.append({"type": "Feature", "properties": {"fid": fid, "teil": teil}, "geometry": x.__geo_interface__})
+    for fid, x in polys:
+        r = x.buffer(outer_m * deg * k, 4).difference(x.buffer(inner_m * deg * k, 4)).difference(allf)
+        r = clean(r.simplify(tol_m * deg)) or clean(x.centroid.buffer(outer_m * deg * k, 4).difference(allf)) \
+            or x.centroid.buffer(deg)
+        feats.append({"type": "Feature", "properties": {"fid": fid, "teil": "flaeche"}, "geometry": x.__geo_interface__})
+        feats.append({"type": "Feature", "properties": {"fid": fid, "teil": "ring"}, "geometry": r.__geo_interface__})
     return {"type": "FeatureCollection", "features": feats}
 
 

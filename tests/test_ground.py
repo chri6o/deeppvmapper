@@ -880,3 +880,14 @@ def test_rerank_geometries_are_valid():
     near = [(str(i), sq(13 + i * 0.0021, 52.3, 230)) for i in range(5)]               # neighbours eat the rings
     fc = rerank.geometries([("b", bow)] + near)
     assert all(shape(f["geometry"]).is_valid and not shape(f["geometry"]).is_empty for f in fc["features"])
+
+
+def test_rerank_rings_keep_a_gap_to_all_polygons():
+    from shapely.geometry import shape
+    from pvmapper.ground import rerank
+    near = [(str(i), sq(13 + i * 0.0045, 52.3, 230)) for i in range(4)]
+    fc = rerank.geometries(near)
+    polys = [shape(f["geometry"]) for f in fc["features"][0::2]]
+    for f in fc["features"][1::2]:
+        r = shape(f["geometry"])
+        assert r.is_valid and all(r.distance(p) > 3e-5 for p in polys)          # ≥ ~3 m apart
