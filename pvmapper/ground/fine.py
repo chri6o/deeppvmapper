@@ -288,9 +288,17 @@ def load(cfg: dict, name: str, dev):
 
 # -- 4. decision -------------------------------------------------------------------------------------------------------
 
-def decide(photo: str | None, p_pv: float | None, thr: float, built: str | None, s2_status: str | None, first_seen: str | None) -> dict:
+def decide(photo: str | None, p_pv: float | None, thr: float, built: str | None, s2_status: str | None, first_seen: str | None,
+           grw: dict | None = None) -> dict:
     """recommendation from the photo month, the PV probability on the photo and the Sentinel-2 history
-    (built = build month 'YYYY-MM' from history, s2_status = ground_history status: gebaut | vor | keine_aenderung | …)"""
+    (built = build month 'YYYY-MM' from history, s2_status = ground_history status: gebaut | vor | keine_aenderung | …;
+    grw = quellen.grw, a Global Renewables Watch plant overlapping the find: independent detection on PlanetScope)"""
+    if grw and grw.get("jahr"):
+        when = f"{grw['jahr']}-Q{grw.get('quartal') or '?'}"
+        gm = f"{grw['jahr']}-{3 * int(grw.get('quartal') or 4):02d}"
+        if photo and p_pv is not None and p_pv < thr and photo > gm:
+            return {"empfehlung": "pruefen", "grund": f"Global Renewables Watch: Bau {when}, aber keine PV auf dem Luftbild {photo}"}
+        return {"empfehlung": "bestaetigen", "grund": f"Global Renewables Watch: Bau {when}"}
     ref = built or (first_seen[:7] if first_seen else None)          # the plant existed at the latest by then
     if photo and p_pv is not None and (built is None and s2_status != "gebaut" or (ref and photo > ref)):
         if p_pv >= thr:
@@ -409,7 +417,7 @@ def run(job, cfg: dict):
         for fid, _, first_seen, q in rows:
             st, built = hist.get(fid, (None, None))
             dec = decide((q or {}).get("luftbild_monat"), ps.get(fid), thr, built, st,
-                         first_seen.isoformat() if first_seen else None)
+                         first_seen.isoformat() if first_seen else None, (q or {}).get("grw"))
             dec.update({"modell": name, "pv_luftbild": round(ps[fid], 3) if fid in ps else None,
                         "luftbild_monat": (q or {}).get("luftbild_monat"), "s2": st, "gebaut": built})
             con.execute("UPDATE freiflaeche SET quellen = quellen || jsonb_build_object('feinpruefung', %s::jsonb) WHERE id = %s",

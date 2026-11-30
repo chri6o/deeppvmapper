@@ -1054,3 +1054,50 @@ def test_fine_training_rows_and_history_status(con):
     gh.save(con, "ff-pl-s2-ok", {"status": "gebaut", "bau": "2025-04", "sprung": 0.3, "konfidenz": 0.8}, {})
     gh.save(con, "ff-pl-s2-no", {"status": "keine_aenderung", "sprung": 0.02}, {})
     assert fine.history_status(con) == {"ff-pl-s2-ok": ("gebaut", "2025-04"), "ff-pl-s2-no": ("keine_aenderung", None)}
+
+
+def test_grw_load_annotate_and_labels(con, tmp_path):
+    """Global Renewables Watch: EPSG:3857 file → region rows, quellen.grw on overlapping finds, PL positives for the
+    second check only when built before the scan window; hand reviews still win"""
+    pyogrio = pytest.importorskip("pyogrio")
+    import numpy as np
+    from pyproj import Transformer
+    from shapely import to_wkb
+    from shapely.geometry import MultiPolygon
+    from shapely.ops import transform
+    from pvmapper.ground import grw, rerank
+    rerank.schema(con)
+    grw.schema(con)
+    cfg = {"ground_dir": str(tmp_path), "ground_regions": {"pl-t": {"cc": "PL", "name": "P"}}}
+    (tmp_path / "pl-t").mkdir()
+    (tmp_path / "pl-t" / "region.poly").write_text("r\n1\n  16.9 52.0\n  16.9 52.4\n  17.5 52.4\n  17.5 52.0\nEND\nEND\n")
+    (tmp_path / "grw").mkdir()
+    to3857 = Transformer.from_crs(4326, 3857, always_xy=True).transform
+    plants = [(sq(17.0, 52.1, 200), 2021, 3), (sq(17.2, 52.1, 200), 2024, 2), (sq(18.5, 52.1, 200), 2020, 1)]   # last: outside
+    from pyogrio.raw import write
+    write(str(tmp_path / "grw" / "solar_all_2024q2_v1.gpkg"),
+          np.array([to_wkb(transform(to3857, g)) for g, _, _ in plants], dtype=object),
+          [np.array([y for _, y, _ in plants]), np.array([q for _, _, q in plants]), np.array(["landcover_10"] * 3, dtype=object),
+           np.array([40000.0] * 3)],
+          ["construction_year", "construction_quarter", "landcover_in_2018", "area"], geometry_type="Polygon", crs="EPSG:3857")
+    assert grw.load(con, cfg, "pl-t", log=lambda m: None) == 2
+    store.upsert(con, [_row("ff-pl-s2-1", region="pl-t", herkunft="suche", geom_zaun=sq(17.0, 52.1, 180))])
+    a = grw.annotate(con, "pl-t")
+    assert a["suche:kandidat"] == 1 and a["grw_ohne_bestand"] == 1
+    q = con.execute("SELECT quellen FROM freiflaeche WHERE id = 'ff-pl-s2-1'").fetchone()[0]
+    assert q["grw"]["jahr"] == 2021 and q["grw"]["quartal"] == 3
+    for i, g in enumerate([sq(17.0, 52.1, 200), sq(17.2, 52.1, 200), sq(17.3, 52.1, 200)]):
+        con.execute("INSERT INTO ground_scan_poly (region, month, idx, geom, area_m2, split) VALUES ('pl-t', '2024-06', %s, "
+                    "ST_Multi(ST_SetSRID(ST_GeomFromWKB(decode(%s,'hex')),4326)), 40000, 'train')", [i, MultiPolygon([g]).wkb_hex])
+    # window 2024-04 … 2024-06: the 2024-Q2 plant is not yet "before the window", the third polygon has no GRW plant
+    assert rerank.labels(con, {**cfg, "ground_scan_months": 3}, "pl-t", "2024-06") == {"grw:1": 1, "ohne:": 2}
+    con.execute("UPDATE freiflaeche SET pruefstatus = 'verworfen', verwurf_grund = 'manuell:acker' WHERE id = 'ff-pl-s2-1'")
+    assert rerank.labels(con, {**cfg, "ground_scan_months": 3}, "pl-t", "2024-06") == {"review:0": 1, "ohne:": 2}
+
+
+def test_fine_decide_grw():
+    from pvmapper.ground import fine
+    g = {"jahr": 2021, "quartal": 3}
+    assert fine.decide(None, None, 0.5, None, None, "2026-09-01", g)["empfehlung"] == "bestaetigen"
+    assert fine.decide("2020-05", 0.05, 0.5, None, "keine_aenderung", "2026-09-01", g)["empfehlung"] == "bestaetigen"  # photo older
+    assert fine.decide("2024-05", 0.05, 0.5, None, None, "2026-09-01", g)["empfehlung"] == "pruefen"     # newer photo shows no PV

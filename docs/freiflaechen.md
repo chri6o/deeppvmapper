@@ -181,3 +181,22 @@ es aktuell genug ist (`pvmapper/ground/fine.py`, Auftrag `ground_fine`).
 - **Empfehlung** (`quellen.feinpruefung`): Luftbild neuer als der Bau und PV sichtbar → bestätigen; neuer und keine PV →
   verwerfen (bei Bau laut Sentinel-2 nach dem Bild: prüfen); Luftbild älter als der Bau → Sentinel-2 entscheidet (Bau → prüfen,
   keiner → verwerfen). Nur Vorschlag und Sortierung, verworfen wird von Hand.
+
+## Global Renewables Watch als dritte Quelle (Stand 30.11.2026, Entscheidung Christoph)
+
+Global Renewables Watch (Microsoft AI for Good, Planet, TNC; Lizenz des Repositorys MIT) erkennt Freiflächenanlagen auf
+PlanetScope-Mosaiken 2017Q4–2024Q2 und nennt das Bauquartal. Die Erkennung ist unabhängig von der Sentinel-2-Grobsuche.
+
+- **Laden:** Auftrag `ground_grw` (Parameter `region` oder `regions`) lädt `solar_all_2024q2_v1.gpkg` einmalig von GitHub nach
+  `<ground_dir>/grw/` (eine neuere Datei dort hat Vorrang) und schreibt die Flächen der Region in `ground_grw`.
+- **Abgleich:** Bestand und Suchfunde mit mehr als 30 % Überlappung bekommen `quellen.grw = {jahr, quartal, version}`; die
+  Prüfliste zeigt das Bauquartal.
+- **Nachprüf-Modell:** Wo kein Register vorliegt (Polen), sind GRW-Anlagen, die vor dem Suchfenster gebaut wurden, positive
+  Labels. Negative Labels liefert GRW nicht (Ende 2024Q2, kleine Anlagen fehlen). Handprüfungen haben Vorrang.
+  Probe 30.11.2026 (Wielkopolskie, 176 von Hand geprüfte Suchflächen): AUC 0,76 nur mit deutschen Labels, 0,84 mit der Hälfte
+  der polnischen GRW-Flächen; bestätigte Anlagen über der Schwelle 71 → 108 von 133, verworfene unverändert 12–14 von 43.
+- **Luftbild-Prüfung:** Ein Suchfund mit GRW-Treffer wird zur Bestätigung empfohlen; zeigt ein neueres Luftbild keine PV,
+  zur Prüfung.
+- **Befund:** In Wielkopolskie liegen 312 der 339 GRW-Flächen im Bestand (OSM/TZ-SAM), in Brandenburg 545 von 600. Nur 30 der
+  1.487 offenen polnischen Suchfunde überlappen GRW, keiner der 20 von Hand bestätigten: die bestätigten Funde sind nach 2024Q2
+  gebaut. Neue Bestandszeilen aus GRW werden vorerst nicht angelegt (27 bzw. 55 Flächen).

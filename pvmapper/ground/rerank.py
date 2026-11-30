@@ -12,7 +12,8 @@ of a scan with a small gradient-boosting model:
    not PV from look-alikes.)
 3. Labels: Germany from the MaStR (units on open land are complete there): a polygon with a unit in operation before the window
    inside or ≤ 20 m → 1; no unit ≤ 300 m and no known plant → 0; anything else (construction, later units) is left out.
-   Poland: the polygons that overlap a plant checked by hand (confirmed → 1, rejected → 0).
+   Poland: Global Renewables Watch plants built before the window → 1 (grw.py); the polygons that overlap a plant checked by hand
+   (confirmed → 1, rejected → 0) win over that.
 4. `train`: HistGradientBoosting on the German labels; test = spatial hold-out (10-km blocks, `inventory.split_of`); threshold
    from out-of-fold scores so that ≥ 90 % of the plants from 1 ha are kept. Model and report under <ground_dir>/rerank/.
 5. `apply`: scores the polygons of a region and writes them to the candidates (`konfidenz`, `quellen.nachpruefung`).
@@ -32,7 +33,7 @@ from shapely import wkb
 from shapely.geometry import MultiPolygon, shape
 
 from .. import geo
-from . import coarse, history, inventory, store
+from . import coarse, grw, history, inventory, store
 
 FEATURES_SHAPE = ["log_ha", "rect", "compact", "elong", "holes", "orient", "bld_share"]
 WC_KEYS = ["acker", "gras", "baum", "strauch", "bebaut", "kahl", "wasser", "feucht"]
@@ -380,6 +381,12 @@ def labels(con, cfg: dict, region: str, month: str) -> dict:
                             AND ST_DWithin(p.geom::geography, r.geom::geography, %s))
             AND NOT EXISTS (SELECT 1 FROM freiflaeche f WHERE f.herkunft <> 'suche' AND f.pruefstatus <> 'verworfen'
                             AND f.geom_zaun && p.geom AND ST_Intersects(f.geom_zaun, p.geom))""", [region, month, UNIT_NEAR_M])
+    elif con.execute("SELECT to_regclass('public.ground_grw')").fetchone()[0] is not None:
+        # no register (Poland): Global Renewables Watch plants built before the window are positives; no negatives from it
+        # (it ends in 2024Q2 and misses new plants). Test on the PL hand reviews, 30.11.2026: AUC 0.76 → 0.84.
+        cond, args = grw.label_sql(start)
+        con.execute(f"UPDATE ground_scan_poly p SET label = 1, label_src = 'grw' WHERE region = %s AND month = %s AND {cond}",
+                    [region, month, *args])
     # hand reviews count everywhere and win over the register
     con.execute("""
       UPDATE ground_scan_poly p SET label = CASE WHEN f.pruefstatus = 'verworfen' THEN 0 ELSE 1 END, label_src = 'review'

@@ -104,6 +104,7 @@ function groundPopup(p) {
       `${p.mastr.abstand_m ? fmt(p.mastr.abstand_m) + " m entfernt" : "in der Fläche"}` +
       `${(p.mastr.bis || "") >= "2024" ? `<br><span class="warn">Anlage ist neuer als manches Luftbild: fehlen die Module im Bild, „Kein Luftbild“ (L) statt „keine PV“.</span>` : ""}</div>` : ""}` +
     `${osmLinks ? "<br>OSM: " + osmLinks : ""}${(q.tzsam || []).length ? "<br>TZ-SAM: " + esc(q.tzsam.join(", ")) + " (CC BY-NC)" : ""}` +
+    `${q.grw ? "<br>Global Renewables Watch: Bau " + esc(q.grw.jahr) + "-Q" + esc(q.grw.quartal ?? "?") : ""}` +
     (q.osm_name ? `<br><span class="muted">${esc(p.id)}</span>` : "") + groundFineHtml(p) + groundReviewHtml(p);
 }
 const G_METHOD = { modulflaeche: "Modulfläche × Wirkungsgrad nach Baujahr", zaunflaeche: "Zaunfläche × Leistungsdichte nach Typ und Baujahr",

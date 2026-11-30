@@ -157,6 +157,8 @@ def runner(kind: str):
         from .ground.rerank import run
     elif kind == "ground_fine":
         from .ground.fine import run
+    elif kind == "ground_grw":
+        from .ground.grw import run
     elif kind == "history_eval":
         from .history_eval import run
     elif kind == "nir_eval":
