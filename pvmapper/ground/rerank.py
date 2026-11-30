@@ -196,7 +196,20 @@ def _months(start: str, end: str) -> list[str]:
     return out
 
 
-def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 150) -> int:
+def geometries(items: list[tuple[str, object]], tol_m: float = 5) -> dict:
+    """polygon i at 2i, its ring at 2i+1, simplified to `tol_m` (the pixel-traced outlines have hundreds of vertices; the
+    request carries the geometries twice, as extent and for the aggregation – 150 raw ones exceeded the size limit, 413)"""
+    deg = tol_m / 111320
+    feats = []
+    for (fid, g), r in zip(items, history.rings(items)):
+        for teil, x in (("flaeche", g), ("ring", r)):
+            x = x.simplify(deg, preserve_topology=True)
+            feats.append({"type": "Feature", "properties": {"fid": fid, "teil": teil},
+                          "geometry": json.loads(json.dumps(x.__geo_interface__), parse_float=lambda v: round(float(v), 6))})
+    return {"type": "FeatureCollection", "features": feats}
+
+
+def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 40) -> int:
     """openEO: monthly band medians of every polygon and its ring, scan window and the same months a year before"""
     start, end = coarse.window(month, int(cfg.get("ground_scan_months", 3)))
     p_start = (dt.date.fromisoformat(start) - dt.timedelta(days=365)).replace(day=1).isoformat()
@@ -229,7 +242,7 @@ def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 150) -> int:
                 _store_group(con, region, month, groups[i], d, i, win, prev)
                 job.step()
                 continue
-            fc = history.geometries(groups[i])
+            fc = geometries(groups[i])
             jobs = {}
             for w, cube in zip(("cur", "old"), build(fc)):
                 bj = coarse.retry(lambda: cube.create_job(title=f"pvmapper Nachprüfung {region} {i} {w}", out_format="JSON"),
@@ -407,7 +420,7 @@ def apply(con, cfg: dict, region: str, month: str, name: str, log=print) -> dict
 
 def run(job, cfg: dict):
     """job kind 'ground_rerank': params step (polys | s2 | labels | train | apply | all), regions (list) or region, month,
-    model (name for train/apply), chunk (polygons per openEO job)"""
+    model (name for train/apply), chunk (polygons per openEO job, default 40)"""
     p = job.params
     regs = p.get("regions") or [p.get("region") or cfg.get("ground_pilot")]
     month = p.get("month") or coarse.last_month()
@@ -421,7 +434,7 @@ def run(job, cfg: dict):
         if step in ("polys", "all"):
             out[f"{r}:flaechen"] = polys(con, cfg, r, month, job.log)
         if step in ("s2", "all"):
-            s2(con, cfg, r, month, job, int(p.get("chunk") or 150))
+            s2(con, cfg, r, month, job, int(p.get("chunk") or 40))
         if step in ("labels", "all", "train"):
             lab = labels(con, cfg, r, month)
             job.log(f"Labels {r}: " + ", ".join(f"{k} {v}" for k, v in sorted(lab.items())))

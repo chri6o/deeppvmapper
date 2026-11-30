@@ -813,3 +813,15 @@ def test_region_pbf_is_the_largest_extract(tmp_path):
         (tmp_path / name).write_bytes(b"x" * size)
     assert inv.region_pbf(str(tmp_path)).endswith("wielkopolskie-261117.osm.pbf")
     assert inv.region_pbf(str(tmp_path / "nichts")) is None
+
+
+def test_rerank_geometries_small_enough():
+    import math
+    from shapely.geometry import Polygon
+    from pvmapper.ground import rerank
+    pts = [(13 + 0.003 * math.cos(a / 200 * 2 * math.pi) + (0.00002 if a % 2 else 0), 52 + 0.002 * math.sin(a / 200 * 2 * math.pi))
+           for a in range(400)]                                      # jagged, pixel-like outline with 400 vertices
+    items = [(str(i), Polygon([(x + i * 0.01, y) for x, y in pts])) for i in range(40)]
+    fc = rerank.geometries(items)
+    assert len(fc["features"]) == 80 and len(json.dumps(fc)) < 400_000
+    assert fc["features"][0]["properties"] == {"fid": "0", "teil": "flaeche"}
