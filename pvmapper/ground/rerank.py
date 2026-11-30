@@ -200,14 +200,30 @@ def _months(start: str, end: str) -> list[str]:
 def geometries(items: list[tuple[str, object]], tol_m: float = 5) -> dict:
     """polygon i at 2i, its ring at 2i+1, simplified to `tol_m` (the pixel-traced outlines have hundreds of vertices; the
     request carries the geometries twice, as extent and for the aggregation – 150 raw ones exceeded the size limit, 413)"""
+    import shapely
     deg = tol_m / 111320
     feats = []
+    items = [(fid, _polygonal(shapely.make_valid(g)) or g.buffer(0)) for fid, g in items]
     for (fid, g), r in zip(items, history.rings(items)):
         for teil, x in (("flaeche", g), ("ring", r)):
-            x = x.simplify(deg, preserve_topology=True)
-            feats.append({"type": "Feature", "properties": {"fid": fid, "teil": teil},
-                          "geometry": json.loads(json.dumps(x.__geo_interface__), parse_float=lambda v: round(float(v), 6))})
+            x = _polygonal(shapely.set_precision(shapely.make_valid(x.simplify(deg, preserve_topology=True)), 1e-6))
+            if x is None:                                    # nothing left (a ring swallowed by neighbours): a tiny stand-in
+                x = g.centroid.buffer(deg)
+            feats.append({"type": "Feature", "properties": {"fid": fid, "teil": teil}, "geometry": x.__geo_interface__})
     return {"type": "FeatureCollection", "features": feats}
+
+
+def _polygonal(x):
+    """valid polygonal part of a geometry (make_valid can return collections with lines and points), or None. openEO
+    stopped on invalid outlines after simplification ('topology exception … intersection between two polygons')."""
+    from shapely.geometry import MultiPolygon, Polygon
+    if x is None or x.is_empty:
+        return None
+    if isinstance(x, (Polygon, MultiPolygon)):
+        return x if x.is_valid else None
+    ps = [q for q in getattr(x, "geoms", []) if isinstance(q, Polygon) and not q.is_empty]
+    ps += [p for q in getattr(x, "geoms", []) if isinstance(q, MultiPolygon) for p in q.geoms]
+    return MultiPolygon(ps) if ps else None
 
 
 def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 80) -> int:

@@ -871,3 +871,12 @@ def test_rerank_s2_jobs_split_on_error_and_store(con, tmp_path, monkeypatch):
     f = con.execute("SELECT feats FROM ground_scan_poly WHERE idx = 3").fetchone()[0]
     assert f["n_months"] == 2 and f["d_ndvi"] > 0.3
     assert rerank.s2(con, cfg, "de-t", "2026-09", job) == 0              # all done: nothing to do
+
+
+def test_rerank_geometries_are_valid():
+    from shapely.geometry import Polygon, shape
+    from pvmapper.ground import rerank
+    bow = Polygon([(13, 52), (13.002, 52.002), (13.002, 52), (13, 52.002)])          # self-intersecting
+    near = [(str(i), sq(13 + i * 0.0021, 52.3, 230)) for i in range(5)]               # neighbours eat the rings
+    fc = rerank.geometries([("b", bow)] + near)
+    assert all(shape(f["geometry"]).is_valid and not shape(f["geometry"]).is_empty for f in fc["features"])
