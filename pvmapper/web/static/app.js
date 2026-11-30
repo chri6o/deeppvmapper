@@ -73,7 +73,7 @@ const G_TXT = { bestand_osm: "OSM", bestand_tzsam: "TZ-SAM", suche: "neu gefunde
 const groundLayer = L.geoJSON(null, {
   style: (f) => f.properties.pruefstatus === "verworfen" ? { color: "#64748b", weight: 1, dashArray: "4 3", fillOpacity: .05 }
     : { color: G_COL[f.properties.herkunft] || "#64748b", weight: 2, fillOpacity: f.properties.herkunft === "suche" ? .3 : .12 },
-  onEachFeature: (f, l) => l.bindPopup(() => groundPopup(f.properties)),
+  onEachFeature: (f, l) => l.bindPopup(() => groundPopup(f.properties), { maxWidth: 420, minWidth: 320 }),
 });
 layerCtl.addOverlay(groundLayer, "Freiflächen");
 function groundPopup(p) {
@@ -97,20 +97,29 @@ const G_METHOD = { modulflaeche: "Modulfläche × Wirkungsgrad nach Baujahr", za
 const G_TYPES = { fest_sued: "fest, Süd", fest_ost_west: "fest, Ost-West", tracker: "Tracker", agri_vertikal: "Agri-PV vertikal", floating: "Floating", unbekannt: "unbekannt" };
 const G_REASONS = { keine_pv: "keine PV", gewaechshaus: "Gewächshaus/Folie", baustelle: "Baustelle ohne Module", dach: "Dachanlage", doppelt: "doppelt erfasst", sonstiges: "sonstiges" };
 const G_STATUS = { kandidat: "zu prüfen", manuell_geprueft: "bestätigt", gegenprobe_bestaetigt: "bestätigt (Gegenprobe)", verworfen: "verworfen" };
-const G_KEYS = { fest_sued: "1", fest_ost_west: "2", tracker: "3", agri_vertikal: "4", floating: "5" };
+// review panel (docs/freiflaechen.md › Prüfliste): only buttons, three groups by colour – confirm (green, with the type),
+// discard (red, with the reason), set aside (amber); every button has an icon and a key
+const G_TYPE_BTN = [["fest_sued", "▤", "Fest, Süd", "1"], ["fest_ost_west", "⋀", "Fest, Ost-West", "2"], ["tracker", "⟳", "Tracker", "3"],
+  ["agri_vertikal", "‖", "Agri-PV vertikal", "4"], ["floating", "≈", "Floating", "5"]];
+const G_KEYS = Object.fromEntries(G_TYPE_BTN.map(([k, , , key]) => [k, key]));
+const G_REASON_BTN = [["keine_pv", "∅", "keine PV", "K"], ["gewaechshaus", "⌂", "Gewächshaus / Folie", "G"], ["baustelle", "⚒", "Baustelle", "B"],
+  ["dach", "▲", "Dachanlage", "D"], ["doppelt", "⧉", "doppelt", "X"], ["sonstiges", "?", "sonstiges", "S"]];
 function groundReviewHtml(p) {
-  // one click = confirm with the type (and on to the next); a confirmed area only changes its type
   const last = (p.historie || []).slice(-1)[0], open = p.pruefstatus === "kandidat";
-  const types = Object.entries(G_TYPES).filter(([k]) => k !== "unbekannt").map(([k, v]) =>
-    `<button class="${k === p.typ ? "primary" : "secondary"} small" data-act="${open ? "confirm" : "type"}" data-typ="${k}" title="Taste ${G_KEYS[k]}">${open ? "✓ " : ""}${esc(v)}</button>`).join("");
+  const btn = (cls, act, attrs, icon, label, key, on) =>
+    `<button class="gbtn ${cls}${on ? " on" : ""}" data-act="${act}" ${attrs} title="${esc(label)} (Taste ${key})"><span class="gi">${icon}</span>${esc(label)}<kbd>${key}</kbd></button>`;
+  const typeAct = open ? "confirm" : "type";
+  const state = open ? (p.wartet_auf === "luftbild" ? "zurückgestellt: kein Luftbild" : "zu prüfen")
+    : `${G_STATUS[p.pruefstatus] || p.pruefstatus}${p.verwurf_grund ? " – " + (G_REASONS[(p.verwurf_grund || "").replace("manuell:", "")] || p.verwurf_grund) : ""}`;
   return `<div class="g-review" data-id="${esc(p.id)}">` +
-    `<div class="row g-types">${types}</div>` +
-    `<div class="row">${open ? `<button class="primary small" data-act="confirm" title="Typ offen lassen (Enter)">✓ Bestätigen, Typ unklar</button>` : `<span class="muted">${esc(G_STATUS[p.pruefstatus] || "")}, Typ: ${esc(G_TYPES[p.typ] || p.typ)}</span>`}` +
-    `${open && p.wartet_auf !== "luftbild" ? `<button class="secondary small" data-act="no_image" title="Luftbild fehlt oder ist unbrauchbar: zurückstellen (Taste L)">Kein Luftbild, nicht prüfbar</button>` : ""}` +
-    `${p.wartet_auf === "luftbild" ? `<span class="muted">zurückgestellt: kein Luftbild</span>` : ""}` +
-    `<select data-act="discard"><option value="">✗ Verwerfen …</option>${Object.entries(G_REASONS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>` +
-    `${!open || p.wartet_auf ? `<button class="secondary small" data-act="reset" title="zurück auf „zu prüfen“">↺</button>` : ""}</div>` +
-    `${last ? `<span class="muted">zuletzt: ${esc(last.aktion)} ${esc((last.zeit || "").replace("T", " ").slice(0, 16))}</span>` : ""}</div>`;
+    `<div class="gstate ${esc(p.pruefstatus)}">${esc(state)}${!open || p.wartet_auf ? ` <button class="gbtn reset" data-act="reset" title="zurück auf „zu prüfen“">↺</button>` : ""}</div>` +
+    `<div class="ggroup ok"><div class="gh">✓ ${open ? "Bestätigen als" : "Typ ändern"}</div>` +
+      G_TYPE_BTN.map(([k, i, l, key]) => btn("ok", typeAct, `data-typ="${k}"`, i, l, key, k === p.typ)).join("") +
+      (open ? btn("ok", "confirm", "", "✓", "Typ unklar", "↵", false) : "") + `</div>` +
+    (p.pruefstatus !== "verworfen" ? `<div class="ggroup bad"><div class="gh">✗ Verwerfen, weil</div>` +
+      G_REASON_BTN.map(([k, i, l, key]) => btn("bad", "discard", `data-reason="${k}"`, i, l, key, false)).join("") + `</div>` : "") +
+    (open && p.wartet_auf !== "luftbild" ? `<div class="ggroup wait">` + btn("wait", "no_image", "", "⊘", "Kein Luftbild, nicht prüfbar", "L", false) + `</div>` : "") +
+    `${last ? `<div class="muted glast">zuletzt: ${esc(last.aktion)} ${esc((last.zeit || "").replace("T", " ").slice(0, 16))}${last.von && last.von !== "manuell" ? " (" + esc(last.von) + ")" : ""}</div>` : ""}</div>`;
 }
 async function groundReview(id, action, extra = {}) {
   try { await api(`/api/ground/${encodeURIComponent(id)}/review`, { json: { action, ...extra } }); }
@@ -130,8 +139,7 @@ map.on("popupopen", (e) => {
   S.gOpen = id;
   box.querySelectorAll("[data-act]").forEach((el) => {
     const act = el.dataset.act;
-    if (el.tagName === "BUTTON") el.onclick = () => groundReview(id, act, el.dataset.typ ? { typ: el.dataset.typ } : {});
-    else el.onchange = () => { if (!el.value) return; groundReview(id, act, { reason: el.value }); };
+    el.onclick = () => groundReview(id, act, el.dataset.typ ? { typ: el.dataset.typ } : el.dataset.reason ? { reason: el.dataset.reason } : {});
   });
 });
 map.on("popupclose", () => { S.gOpen = null; });
@@ -146,8 +154,10 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "n" || e.key === "N") groundNext();
   if (!S.gOpen) return;                                  // keys for the open area: 1–5 confirm with type, Enter confirm without type
   const typ = Object.keys(G_KEYS).find((k) => G_KEYS[k] === e.key);
+  const reason = G_REASON_BTN.find((r) => r[3] === e.key.toUpperCase());
   const box = document.querySelector(`.g-review[data-id="${CSS.escape(S.gOpen)}"]`);
   if (typ && box) { e.preventDefault(); box.querySelector(`[data-typ="${typ}"]`)?.click(); }
+  else if (reason && box && !e.metaKey && !e.ctrlKey) { e.preventDefault(); box.querySelector(`[data-reason="${reason[0]}"]`)?.click(); }
   else if (e.key === "Enter" && box) { e.preventDefault(); box.querySelector('button[data-act="confirm"]:not([data-typ])')?.click(); }
   else if ((e.key === "l" || e.key === "L") && box) { e.preventDefault(); box.querySelector('button[data-act="no_image"]')?.click(); }
 });

@@ -176,4 +176,23 @@ details > summary { cursor: pointer; margin: 8px 0; font-weight: 500; }
 
 header a.sysl { color: #fff; opacity: .8; text-decoration: none; font-size: 13px; border: 1px solid rgba(255,255,255,.35); border-radius: 6px; padding: 3px 9px; }
 header a.sysl:hover { opacity: 1; }
-.g-review .g-types { flex-wrap: wrap; gap: 4px; }
+
+/* review panel of ground-mounted PV: three colour-coded button groups */
+.g-review { min-width: 300px; }
+.g-review .gstate { font-weight: 600; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+.g-review .gstate.manuell_geprueft, .g-review .gstate.gegenprobe_bestaetigt { color: var(--ok); }
+.g-review .gstate.verworfen { color: var(--bad); }
+.g-review .ggroup { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; border-radius: 6px; margin-bottom: 6px; }
+.g-review .ggroup .gh { width: 100%; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+.g-review .ggroup.ok { background: #eaf6ec; } .g-review .ggroup.ok .gh { color: var(--ok); }
+.g-review .ggroup.bad { background: #fdecec; } .g-review .ggroup.bad .gh { color: var(--bad); }
+.g-review .ggroup.wait { background: #fff6e0; }
+.g-review .gbtn { display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 12px; padding: 4px 7px; border-radius: 5px;
+  cursor: pointer; background: #fff; border: 1px solid; }
+.g-review .gbtn .gi { font-size: 14px; width: 14px; text-align: center; }
+.g-review .gbtn kbd { font-size: 10px; opacity: .6; margin-left: 2px; font-family: inherit; background: none; border: 1px solid currentColor; color: inherit; border-radius: 3px; padding: 0 3px; }
+.g-review .gbtn.ok { border-color: #8cc79a; color: #1f5e28; } .g-review .gbtn.ok:hover, .g-review .gbtn.ok.on { background: var(--ok); color: #fff; }
+.g-review .gbtn.bad { border-color: #e7a0a0; color: #8e1d1d; } .g-review .gbtn.bad:hover { background: var(--bad); color: #fff; }
+.g-review .gbtn.wait { border-color: #e2bf62; color: #7a5600; } .g-review .gbtn.wait:hover { background: #e2a400; color: #fff; }
+.g-review .gbtn.reset { border-color: var(--line); padding: 1px 6px; }
+.g-review .glast { font-size: 11px; }
