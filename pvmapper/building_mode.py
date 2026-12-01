@@ -170,7 +170,9 @@ def register_guided(props: dict, cfg: dict) -> bool:
     """segment the whole building without the classifier's gate: PV-Map says a register (MaStR) or the organisation knows PV
     there (pv_conf). The classifier missed modules on green roofs (Kepler school Ibbenbüren, 02.12.2026: score 0.04);
     the segmentation still decides whether there is PV"""
-    return bool(cfg.get("register_guided", True)) and (props or {}).get("pv_conf") in REGISTER_CONF
+    p = props or {}
+    # pv_near: a touching building has register PV – campuses register a wing's PV on the main building (Kepler: modules on the wing)
+    return bool(cfg.get("register_guided", True)) and (p.get("pv_conf") in REGISTER_CONF or p.get("pv_near") in (True, "true", 1))
 
 
 def ensure_columns(db):

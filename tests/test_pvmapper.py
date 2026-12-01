@@ -1924,7 +1924,9 @@ def test_register_guided_segments_what_the_classifier_misses(tmp_path, monkeypat
     b2 = box(cx + 0.001, cy, cx + 0.0013, cy + 0.0002)
     fc = {"type": "FeatureCollection", "features": [
         {"type": "Feature", "geometry": b1.__geo_interface__, "properties": {"id": "reg", "pv_conf": "register"}},
-        {"type": "Feature", "geometry": b2.__geo_interface__, "properties": {"id": "plain"}}]}
+        {"type": "Feature", "geometry": b2.__geo_interface__, "properties": {"id": "plain"}},
+        {"type": "Feature", "geometry": box(cx + 0.002, cy, cx + 0.0023, cy + 0.0002).__geo_interface__,
+         "properties": {"id": "wing", "pv_near": True}}]}          # the register PV sits on the neighbour (campus)
     inp = tmp_path / "in.geojson"
     inp.write_text(json.dumps(fc))
 
@@ -1935,7 +1937,7 @@ def test_register_guided_segments_what_the_classifier_misses(tmp_path, monkeypat
         win = geo.window_around(geom, "EPSG:25833", res, buf, min_px)
         img = np.full((win.height, win.width, 3), 90, np.uint8)
         h, w = img.shape[:2]
-        img[h // 3: 2 * h // 3, w // 3: 2 * w // 3] = (40, 120, 250)     # modules on both roofs
+        img[h // 3: 2 * h // 3, w // 3: 2 * w // 3] = (40, 120, 250)     # modules on every roof
         return img, win, FakeSrc()
 
     class LowCls(nn.Module):                                       # the classifier misses every patch (score ≈ 0.04)
@@ -1953,9 +1955,10 @@ def test_register_guided_segments_what_the_classifier_misses(tmp_path, monkeypat
     R = {r[0]: r[1:] for r in sqlite3.connect(os.path.join(job.dir, "results.sqlite")).execute("SELECT id,status,guided,max_prob FROM results")}
     assert R["reg"][0] == "pv" and R["reg"][1] == 1 and R["reg"][2] < 0.1, R
     assert R["plain"][0] == "kein_pv" and not R["plain"][1], "without the register the classifier's gate stays"
-    assert job.counters["register_gefuehrt_gefunden"] == 1
+    assert R["wing"][0] == "pv" and R["wing"][1] == 1, "a neighbour's register PV leads as well"
+    assert job.counters["register_gefuehrt_gefunden"] == 2
     # switched off: the register no longer leads
     job2 = Job(cfg["jobs_dir"], "buildings", {"input": str(inp)})
     job2.run(lambda j: building_mode.run(j, dict(cfg, register_guided=False)))
     R2 = {r[0]: r[1] for r in sqlite3.connect(os.path.join(job2.dir, "results.sqlite")).execute("SELECT id,status FROM results")}
-    assert R2 == {"reg": "kein_pv", "plain": "kein_pv"}
+    assert R2 == {"reg": "kein_pv", "plain": "kein_pv", "wing": "kein_pv"}

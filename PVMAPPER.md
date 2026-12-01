@@ -175,7 +175,8 @@ typischer Verwechsler und durchlaufen dieselbe Nachbearbeitung.
 ### Vom Register geführt (02.12.2026)
 
 Kennt PV-Map auf einem Gebäude schon eine Anlage (Marktstammdatenregister oder Meldung der Organisation, `pv_conf` =
-`register`/`reported` in der Arbeitsliste), segmentiert PV-Mapper das ganze Gebäude – ohne die Hürde des Klassifikators. Anlass:
+`register`/`reported` in der Arbeitsliste) oder auf einem angrenzenden Gebäude (`pv_near`, ≤ 5 m – auf Schulgeländen hängt die
+Anlage eines Flügels oft am Hauptgebäude), segmentiert PV-Mapper das ganze Gebäude – ohne die Hürde des Klassifikators. Anlass:
 Kepler-Gymnasium Ibbenbüren, Module auf Gründächern; der Klassifikator vergab 0,04 und die Segmentierung sah das Dach nie an, die
 Einzelprüfung mit anderem Bildausschnitt fand sie. Ob PV da ist, entscheidet weiter die Segmentierung. Funde, die nur so zustande
 kamen, tragen `guided=1` (Ergebnisse → Filter „vom Register geführt“) und sind die Trainingsbeispiele für den Klassifikator.
