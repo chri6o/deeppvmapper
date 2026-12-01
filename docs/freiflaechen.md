@@ -200,3 +200,19 @@ PlanetScope-Mosaiken 2017Q4–2024Q2 und nennt das Bauquartal. Die Erkennung ist
 - **Befund:** In Wielkopolskie liegen 312 der 339 GRW-Flächen im Bestand (OSM/TZ-SAM), in Brandenburg 545 von 600. Nur 30 der
   1.487 offenen polnischen Suchfunde überlappen GRW, keiner der 20 von Hand bestätigten: die bestätigten Funde sind nach 2024Q2
   gebaut. Neue Bestandszeilen aus GRW werden vorerst nicht angelegt (27 bzw. 55 Flächen).
+
+### Sentinel-1 im Nachprüf-Modell (Stand 01.12.2026)
+
+Schritt `s1` von `ground_rerank`: VV/VH-Rückstreuung (sigma0, Monatsmediane des Suchfensters) je Fläche und Ring → Pegel,
+Kontrast zum Ring, VH/VV-Verhältnis, Schwankung (dB). Nur doppelt polarisierte Szenen, Höhenmodell COPERNICUS_30; Aufträge, die
+am Orfeo-Schritt des Backends scheitern, laufen geteilt durch. Befund: Modulfelder sind in VV rund 3,4 dB dunkler als ihre
+Umgebung (Spiegelreflexion vom Sensor weg), Äcker und Wiesen nicht.
+
+Probe (räumlicher Testteil; 176 von Hand geprüfte polnische Suchflächen):
+
+| Modell | AUC DE-Test | AUC PL-Handprüfungen |
+|---|---|---|
+| nur deutsche Labels, ohne S1 (bisher) | 0,962 | 0,75 |
+| nur deutsche Labels, mit S1 | 0,967 | 0,84 |
+| deutsche Labels + GRW Polen, ohne S1 | 0,953 | 0,85 |
+| deutsche Labels + GRW Polen, mit S1 | 0,965 | 0,88 |
