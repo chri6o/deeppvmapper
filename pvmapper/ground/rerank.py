@@ -375,8 +375,13 @@ def build(conn, fc: dict, start: str, end: str):
 
 def build_s1(conn, fc: dict, start: str, end: str):
     """monthly VV/VH medians (sigma0, ellipsoid; no terrain flattening needed on the plains) of every feature of fc"""
-    s1c = conn.load_collection("SENTINEL1_GRD", spatial_extent=extent(fc), temporal_extent=[start, end], bands=["VV", "VH"])
-    m = s1c.sar_backscatter(coefficient="sigma0-ellipsoid").aggregate_temporal_period("month", reducer="median")
+    import openeo
+    # dual-polarisation scenes only and an explicit DEM: without them the backend's Orfeo step failed on some S1C/S1D scenes
+    # (01.12.2026, 'Error while running Orfeo toolbox'; CDSE forum: missing VH tiff, default DEM disabled)
+    s1c = conn.load_collection("SENTINEL1_GRD", spatial_extent=extent(fc), temporal_extent=[start, end], bands=["VV", "VH"],
+                               properties=[openeo.collection_property("polarisation") == "VV&VH"])
+    m = s1c.sar_backscatter(coefficient="sigma0-ellipsoid", elevation_model="COPERNICUS_30").aggregate_temporal_period(
+        "month", reducer="median")
     return m.aggregate_spatial(geometries=fc, reducer="mean")
 
 
