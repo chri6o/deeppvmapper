@@ -28,6 +28,16 @@ STATIC = os.path.join(os.path.dirname(__file__), "static")
 CPU_KINDS = ("ground_inventory", "ground_scan", "ground_capacity", "ground_register", "ground_history", "ground_rerank", "ground_grw")     # no GPU, mostly waiting for downloads/openEO: own lane
 
 
+def lane(job) -> str:
+    """gpu | cpu (openEO, downloads) | net: orthophoto requests without GPU (ground_fine dates/chips: an hour of GUGiK probes
+    blocked a single-building check in the GPU lane on 01.12.2026)"""
+    if job.kind in CPU_KINDS:
+        return "cpu"
+    if job.kind == "ground_fine" and job.params.get("step") in ("dates", "chips"):
+        return "net"
+    return "gpu"
+
+
 class JobManager:
     """Runs one GPU job at a time (the GPU is the shared resource); ground-mounted PV jobs run one at a time in a second lane."""
 
@@ -36,10 +46,12 @@ class JobManager:
         self.jobs: dict[str, Job] = {}
         self.q: queue.Queue = queue.Queue()
         self.q_cpu: queue.Queue = queue.Queue()
+        self.q_net: queue.Queue = queue.Queue()
         self.current: Job | None = None
         self.current_cpu: Job | None = None
-        threading.Thread(target=self._worker, daemon=True).start()
-        threading.Thread(target=self._worker, args=(True,), daemon=True).start()
+        self.current_net: Job | None = None
+        for ln in ("gpu", "cpu", "net"):
+            threading.Thread(target=self._worker, args=(ln,), daemon=True).start()
 
     def load_existing(self):
         jd = self.get_cfg()["jobs_dir"]
@@ -65,21 +77,22 @@ class JobManager:
         job.status = "queued"
         job.save()
         self.jobs[job.id] = job
-        (self.q_cpu if job.kind in CPU_KINDS else self.q).put(job)
+        {"gpu": self.q, "cpu": self.q_cpu, "net": self.q_net}[lane(job)].put(job)
 
-    def _worker(self, cpu: bool = False):
-        q = self.q_cpu if cpu else self.q
+    def _worker(self, ln: str = "gpu"):
+        q = {"gpu": self.q, "cpu": self.q_cpu, "net": self.q_net}[ln]
+        attr = {"gpu": "current", "cpu": "current_cpu", "net": "current_net"}[ln]
         while True:
             job = q.get()
             if job._cancel.is_set() or job.status == "cancelled":
                 job.status = "cancelled"
                 job.save()
                 continue
-            setattr(self, "current_cpu" if cpu else "current", job)
+            setattr(self, attr, job)
             cfg = self.get_cfg()
             fn = runner(job.kind)
             job.run(lambda j: fn(j, cfg))
-            setattr(self, "current_cpu" if cpu else "current", None)
+            setattr(self, attr, None)
 
 
 def _coords(g):

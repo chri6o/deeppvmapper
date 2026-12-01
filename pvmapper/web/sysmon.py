@@ -227,7 +227,10 @@ def _typical_s(mgr, kind):
 def jobs_eta(mgr) -> dict:
     now = time.time()
     lanes = []
-    for lane, cur, q in (("gpu", mgr.current, mgr.q), ("cpu", mgr.current_cpu, mgr.q_cpu)):
+    for lane, cur, q in (("gpu", mgr.current, mgr.q), ("cpu", mgr.current_cpu, mgr.q_cpu),
+                         ("net", getattr(mgr, "current_net", None), getattr(mgr, "q_net", None))):
+        if q is None:
+            continue
         t = now
         items = []
         if cur is not None:
@@ -354,7 +357,7 @@ def scheduled_shutdown():
 
 def power_state(mgr) -> dict:
     return {**{k: v for k, v in _power.items()}, "scheduled": scheduled_shutdown(),
-            "running": [j.id for j in (mgr.current, mgr.current_cpu) if j is not None]}
+            "running": [j.id for j in (mgr.current, mgr.current_cpu, getattr(mgr, "current_net", None)) if j is not None]}
 
 
 def poweroff_now(delay_s: float = 3.0):
@@ -383,7 +386,7 @@ def cancel_all():
 
 def after(mgr, mode: str, by: str | None = None):
     """switch off when the running job(s) are done (mode 'current') or when the whole queue is done ('queue')"""
-    jobs = [j.id for j in (mgr.current, mgr.current_cpu) if j is not None]
+    jobs = [j.id for j in (mgr.current, mgr.current_cpu, getattr(mgr, "current_net", None)) if j is not None]
     if mode == "current" and not jobs:
         return False, "Es läuft gerade kein Auftrag – „sofort“ oder „nach der Warteschlange“ wählen."
     ok, msg = _sudo("-l", "/usr/bin/systemctl", "poweroff")
@@ -397,7 +400,7 @@ def _power_tick(mgr):
     mode = _power.get("mode")
     if not mode or mgr is None:
         return
-    running = {j.id for j in (mgr.current, mgr.current_cpu) if j is not None}
+    running = {j.id for j in (mgr.current, mgr.current_cpu, getattr(mgr, "current_net", None)) if j is not None}
     if mode == "current":
         due = not (running & set(_power["jobs"]))
     else:

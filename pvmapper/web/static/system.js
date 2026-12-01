@@ -57,7 +57,7 @@ function renderTiles(d) {
   bindSparks(h);
 }
 function renderJobs(d) {
-  const L = { gpu: "Grafikkarte (Prüfen, Training)", cpu: "Freiflächen (Cloud-Aufträge)" };
+  const L = { gpu: "Grafikkarte (Prüfen, Training)", cpu: "Freiflächen (Cloud-Aufträge)", net: "Luftbild-Abrufe (Freiflächen)" };
   $("#jobs").innerHTML = d.jobs.lanes.map((ln) => {
     const items = ln.items.map((j) => { const nm = esc(j.name || j.id), k = esc(KIND[j.kind] || j.kind);
       if (j.status === "running") { const pct = j.total ? 100 * j.done / j.total : null;
