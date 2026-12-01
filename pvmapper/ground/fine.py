@@ -334,12 +334,12 @@ def decide(photo: str | None, p_pv: float | None, thr: float, built: str | None,
             return {"empfehlung": "bestaetigen", "grund": f"PV auf dem Luftbild {photo}"}
         if s2_status in ("gebaut",) and built and built >= photo:
             return {"empfehlung": "pruefen", "grund": f"keine PV auf dem Luftbild {photo}, Sentinel-2: Bau {built}"}
-        recent = bool(first_seen) and photo >= _months_before(first_seen[:7], 12)
+        recent = bool(first_seen) and photo >= _months_before(first_seen[:7], 3)    # inside the scan window: the plant was there
         if s2_status in ("keine_aenderung", "vor") or s2_status is None and recent:
             return {"empfehlung": "verwerfen", "grund": f"keine PV auf dem Luftbild {photo}"
                     + (", Sentinel-2 ohne Bau" if s2_status == "keine_aenderung" else "")}
-        if s2_status is None:                     # an older photo cannot rule out a plant built since (01.12.2026: 6 of 20 confirmed)
-            return {"empfehlung": "pruefen", "grund": f"keine PV auf dem Luftbild {photo} (älter als ein Jahr), Sentinel-2-Rückschau fehlt"}
+        if s2_status is None:                     # a photo before the scan window cannot rule out a plant built since (01.12.2026: 6 of 20 confirmed, one with a May photo)
+            return {"empfehlung": "pruefen", "grund": f"keine PV auf dem Luftbild {photo} (vor dem Suchfenster), Sentinel-2-Rückschau fehlt"}
         return {"empfehlung": "pruefen", "grund": f"keine PV auf dem Luftbild {photo}, Sentinel-2 unklar"}
     # photo too old (or none): Sentinel-2 history decides
     if s2_status == "gebaut":

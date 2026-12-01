@@ -1130,5 +1130,6 @@ def test_fine_newest_photo_prefers_newer_layer():
 def test_fine_decide_old_photo_without_history_is_not_rejected():
     from pvmapper.ground import fine
     assert fine.decide("2024-10", 0.05, 0.5, None, None, "2026-09-01")["empfehlung"] == "pruefen"
-    assert fine.decide("2026-02", 0.05, 0.5, None, None, "2026-09-01")["empfehlung"] == "verwerfen"
+    assert fine.decide("2026-05", 0.05, 0.5, None, None, "2026-09-01")["empfehlung"] == "pruefen"
+    assert fine.decide("2026-07", 0.05, 0.5, None, None, "2026-09-01")["empfehlung"] == "verwerfen"
     assert fine.decide("2014-03", 0.05, 0.5, None, "keine_aenderung", "2026-09-01")["empfehlung"] == "verwerfen"
