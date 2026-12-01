@@ -155,12 +155,22 @@ def set_from_installations(row: dict, feats: list, cfg: dict):
 COLUMNS = ["id", "status", "has_pv", "pv_area_m2", "kwp_est", "size_class", "in_range",
            "max_prob", "n_installations", "footprint_m2", "source", "lon", "lat", "error", "chip",
            "check", "source2", "removed", "kwp_low", "kwp_high", "layout", "kwp_method",
-           "roof_type", "roof_area_m2", "usable_area_m2", "kwp_potential", "kwp_pot_low", "kwp_pot_high", "pv_share", "weak"]
+           "roof_type", "roof_area_m2", "usable_area_m2", "kwp_potential", "kwp_pot_low", "kwp_pot_high", "pv_share", "weak", "guided"]
 EXTRA = [("check", "TEXT"), ("source2", "TEXT"), ("removed", "TEXT"),      # added after the first release
          ("kwp_low", "REAL"), ("kwp_high", "REAL"), ("layout", "TEXT"), ("kwp_method", "TEXT"),
          ("installations", "TEXT"), ("roof_type", "TEXT"), ("roof_area_m2", "REAL"), ("usable_area_m2", "REAL"),
          ("kwp_potential", "REAL"), ("kwp_pot_low", "REAL"), ("kwp_pot_high", "REAL"), ("roof", "TEXT"),
-         ("pv_share", "REAL"), ("weak", "INTEGER")]
+         ("pv_share", "REAL"), ("weak", "INTEGER"), ("guided", "INTEGER")]
+
+
+REGISTER_CONF = ("register", "reported")   # PV-Map: a register or the organisation knows PV on the building
+
+
+def register_guided(props: dict, cfg: dict) -> bool:
+    """segment the whole building without the classifier's gate: PV-Map says a register (MaStR) or the organisation knows PV
+    there (pv_conf). The classifier missed modules on green roofs (Kepler school Ibbenbüren, 02.12.2026: score 0.04);
+    the segmentation still decides whether there is PV"""
+    return bool(cfg.get("register_guided", True)) and (props or {}).get("pv_conf") in REGISTER_CONF
 
 
 def ensure_columns(db):
@@ -354,7 +364,9 @@ def run(job, cfg: dict):
         nonlocal group, group_patches
         if not group:
             return
-        res = det.run([(i, item[3]) for i, item in enumerate(group)])
+        guided = {i for i, item in enumerate(group) if register_guided(item[0].props, cfg)}
+        res = det.run([(i, item[3]) for i, item in enumerate(group)], segment_all=guided)
+        low = det.cls_threshold * (det.neighbor_factor or 1.0)
         masks, infos, clips = {}, {}, {}
         for i, (b, search, fp, img, win, src, _) in enumerate(group):
             clips[i] = runtime.clip_mask(fp, win, img.shape) if fp is not None else None
@@ -386,6 +398,10 @@ def run(job, cfg: dict):
             polys = inference.mask_to_polygons(mask, win)
             row = _summarise(b, polys, fp, search, win, src, r.max_prob, cfg)
             row["weak"] = int(weak_hit(row, cfg))
+            # found only because the register led the way: the classifier missed it – a training example (filter "guided")
+            row["guided"] = int(i in guided and bool(row["has_pv"]) and r.max_prob < low)
+            if row["guided"]:
+                job.counters["register_gefuehrt_gefunden"] += 1
             if row["weak"]:
                 job.counters["schwach_moeglich"] += 1
             feats = apply_typology(row, img, mask, win, clips[i], src, b.props, prof.resolution_m, tcfg)

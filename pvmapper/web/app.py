@@ -1156,7 +1156,11 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
                     "installations": {"type": "FeatureCollection", "features": outl[:20000]}}
         where, args = [], []
         nach = status == "nacharbeit"                            # incomplete or missed detections (batch rework)
-        if status and not nach:
+        from .. import building_mode as _bm
+        _bm.ensure_columns(con)
+        if status == "gefuehrt":                                 # found only because the register led the way (training examples)
+            where.append("guided=1")
+        elif status and not nach:
             where.append("status=?")
             args.append(status)
         if nach:

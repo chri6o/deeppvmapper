@@ -1913,3 +1913,49 @@ def test_training_with_infrared_and_test_part(tmp_path, monkeypatch):
     assert "Infrarot-Kanal" in log and "Testteil" in log
     p = models.custom_profiles(cfg["model_dir"])["custom:test_rgbn"]
     assert p.channels == 4 and len(p.norm_mean) == 4
+
+
+def test_register_guided_segments_what_the_classifier_misses(tmp_path, monkeypatch):
+    """a building where PV-Map's register knows PV is segmented whole, even if the classifier scores it low (Kepler school
+    Ibbenbüren, 02.12.2026: modules on green roofs at 0.04); the find is flagged as a training example. Without the register
+    hint the classifier's gate stays."""
+    cx, cy = 13.40, 52.52
+    b1 = box(cx, cy, cx + 0.0003, cy + 0.0002)
+    b2 = box(cx + 0.001, cy, cx + 0.0013, cy + 0.0002)
+    fc = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "geometry": b1.__geo_interface__, "properties": {"id": "reg", "pv_conf": "register"}},
+        {"type": "Feature", "geometry": b2.__geo_interface__, "properties": {"id": "plain"}}]}
+    inp = tmp_path / "in.geojson"
+    inp.write_text(json.dumps(fc))
+
+    class FakeSrc:
+        id = "fake"
+
+    def fake_fetch(cat, geom, res, buf, sel, min_px=0, snap_px=1, max_blank=0.5):
+        win = geo.window_around(geom, "EPSG:25833", res, buf, min_px)
+        img = np.full((win.height, win.width, 3), 90, np.uint8)
+        h, w = img.shape[:2]
+        img[h // 3: 2 * h // 3, w // 3: 2 * w // 3] = (40, 120, 250)     # modules on both roofs
+        return img, win, FakeSrc()
+
+    class LowCls(nn.Module):                                       # the classifier misses every patch (score ≈ 0.04)
+        def forward(self, x):
+            return torch.stack([torch.zeros(x.shape[0]), torch.full((x.shape[0],), -3.2)], 1)
+
+    monkeypatch.setattr(sources, "fetch_for_geometry", fake_fetch)
+    monkeypatch.setattr(runtime, "detector", lambda *a, **k: inference.Detector(fake_profile(), LowCls(), BrightSeg(), "cpu",
+                                                                                batch_size=8, overlap=0.25, neighbor_factor=0.2))
+    cfg = dict(config.DEFAULTS, jobs_dir=str(tmp_path / "jobs"), fetch_workers=2, typology=False, cross_check=False)
+    job = Job(cfg["jobs_dir"], "buildings", {"input": str(inp)})
+    job.run(lambda j: building_mode.run(j, cfg))
+    assert job.status == "done", job.error
+    import sqlite3
+    R = {r[0]: r[1:] for r in sqlite3.connect(os.path.join(job.dir, "results.sqlite")).execute("SELECT id,status,guided,max_prob FROM results")}
+    assert R["reg"][0] == "pv" and R["reg"][1] == 1 and R["reg"][2] < 0.1, R
+    assert R["plain"][0] == "kein_pv" and not R["plain"][1], "without the register the classifier's gate stays"
+    assert job.counters["register_gefuehrt_gefunden"] == 1
+    # switched off: the register no longer leads
+    job2 = Job(cfg["jobs_dir"], "buildings", {"input": str(inp)})
+    job2.run(lambda j: building_mode.run(j, dict(cfg, register_guided=False)))
+    R2 = {r[0]: r[1] for r in sqlite3.connect(os.path.join(job2.dir, "results.sqlite")).execute("SELECT id,status FROM results")}
+    assert R2 == {"reg": "kein_pv", "plain": "kein_pv"}

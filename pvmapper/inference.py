@@ -133,7 +133,10 @@ class Detector:
 
     # ------------------------------------------------------------------
 
-    def run(self, items: list[tuple[object, np.ndarray]]) -> dict:
+    def run(self, items: list[tuple[object, np.ndarray]], segment_all=None) -> dict:
+        """segment_all: keys of images whose patches are all segmented, whatever the classifier says (a register
+        knows PV on the building, PV-Map #565 follow-up 02.12.2026: modules on green roofs scored 0.04 and were never segmented)"""
+        segment_all = set(segment_all or ())
         size = self.p.patch_px
         if getattr(self.p, "channels", 3) != 3 and any(img.ndim == 3 and img.shape[2] == 3 for _, img in items):
             raise RuntimeError("Dieses Modell braucht zusätzlich das Infrarotbild – Luftbildläufe mit Infrarot gibt es noch nicht; "
@@ -169,7 +172,7 @@ class Detector:
         # every patch scoring at least the lower bound is segmented: the classifier alone misses many PV roofs just below its
         # threshold (e.g. 0.67 against 0.68); whether there is PV is then decided by the segmented area
         low = self.cls_threshold * self.neighbor_factor if self.neighbor_factor else self.cls_threshold
-        sel = [i for i in range(len(index)) if probs[i] >= low]
+        sel = [i for i in range(len(index)) if probs[i] >= low or index[i][0] in segment_all]
         for b in range(0, len(sel), bs):
             ids = sel[b:b + bs]
             x = self._to_tensor([patches[i] for i in ids])
