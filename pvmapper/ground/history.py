@@ -397,7 +397,11 @@ def run(job, cfg: dict):
                 save_state()
                 job.step()
             elif st in ("error", "canceled"):
-                job.log(f"Teil {i + 1}: openEO-Auftrag {st}")
+                try:                                                 # the backend's reason (30.11.2026: 23 of 26 parts failed unexplained)
+                    msg = "; ".join(str(x.get("message", ""))[:200] for x in bj.logs(level="error")[:2])
+                except Exception:                                    # noqa: BLE001
+                    msg = ""
+                job.log(f"Teil {i + 1}: openEO-Auftrag {st} nach {(time.time() - t0[i]) / 60:.0f} min ({len(groups[i])} Flächen). {msg}")
                 pending.pop(i)
                 state["pending"].pop(str(i), None)
                 save_state()
