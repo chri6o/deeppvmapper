@@ -1114,3 +1114,21 @@ def test_rerank_s1_features_and_parse():
     assert rerank.s1_features({}, {}, ["2026-07"]) == {"s1_n": 0}
     m = rerank._matrix([{"s1_vv": -3.0}], ["s1_vv", "ndvi"])
     assert m[0, 0] == -3.0 and np.isnan(m[0, 1])
+
+
+def test_fine_newest_photo_prefers_newer_layer():
+    import datetime as dt
+    from pvmapper.ground import fine
+    today = dt.date(2026, 12, 1)
+    assert fine.newest_photo(None, today, {"high": "2026-05", "std": "2026-08"}.get) == ("2026-05", "high")   # recent: no 2nd probe
+    assert fine.newest_photo(None, today, {"high": "2024-04", "std": "2025-06"}.get) == ("2025-06", "std")
+    assert fine.newest_photo(None, today, {"high": None, "std": "2024-09"}.get) == ("2024-09", "std")
+    assert fine.newest_photo(None, today, {"high": "2024-04", "std": "2022-06"}.get) == ("2024-04", "high")
+    assert fine.newest_photo(None, today, {"high": None, "std": None}.get) == (None, None)
+
+
+def test_fine_decide_old_photo_without_history_is_not_rejected():
+    from pvmapper.ground import fine
+    assert fine.decide("2024-10", 0.05, 0.5, None, None, "2026-09-01")["empfehlung"] == "pruefen"
+    assert fine.decide("2026-02", 0.05, 0.5, None, None, "2026-09-01")["empfehlung"] == "verwerfen"
+    assert fine.decide("2014-03", 0.05, 0.5, None, "keine_aenderung", "2026-09-01")["empfehlung"] == "verwerfen"

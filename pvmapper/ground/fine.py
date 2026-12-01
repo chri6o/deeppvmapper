@@ -35,16 +35,38 @@ from .. import geo, sources
 from . import inventory, store
 
 TIME_URL = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/HighResolutionTime"
+# 25-cm layer (layer 'Raster'): the high-resolution one only covers towns and some flights – 889 of 1507 search finds in
+# Wielkopolskie were blank there (01.12.2026); it is also often newer in the countryside
+STD_TIME_URL = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolutionTime"
 FIRST_YEAR = 2012
 CHIP_PX = 384
 
 
 # -- 1. acquisition month ----------------------------------------------------------------------------------------------
 
-def time_source(base: sources.Source | None = None) -> sources.Source:
-    """GUGiK HighResolutionTime as a Source (EPSG:2180, polite: two requests at a time, 0.5 s apart)"""
+def time_source(kind: str = "high") -> sources.Source:
+    """GUGiK HighResolutionTime (kind 'high') or StandardResolutionTime ('std') as a Source (EPSG:2180, polite: two requests
+    at a time, 0.5 s apart). Without TIME both return the newest photo."""
+    if kind == "std":
+        return sources.Source(id="pl-gugik-std-time", name="GUGiK StandardResolutionTime", type="wms", url=STD_TIME_URL,
+                              layers="Raster", crs="EPSG:2180", native_resolution_m=0.25, concurrency=2, min_interval_s=0.5)
     return sources.Source(id="pl-gugik-time", name="GUGiK HighResolutionTime", type="wms", url=TIME_URL, layers="Image",
                           crs="EPSG:2180", native_resolution_m=0.25, concurrency=2, min_interval_s=0.5)
+
+
+def newest_photo(poly, today: dt.date | None = None, month_fn=None) -> tuple[str | None, str | None]:
+    """(month, 'high' | 'std'): the high-resolution layer first; the 25-cm layer where that is blank or older than a year,
+    the newer of the two wins"""
+    today = today or dt.date.today()
+    fn = month_fn or (lambda kind: photo_month(time_source(kind), poly, today))
+    hi = fn("high")
+    limit = f"{today.year - 1}-{today.month:02d}"
+    if hi and hi >= limit:
+        return hi, "high"
+    std = fn("std")
+    if std and (not hi or std > hi):
+        return std, "std"
+    return (hi, "high") if hi else (None, None)
 
 
 def _probe(src: sources.Source, win, t: str | None) -> np.ndarray:
@@ -288,6 +310,13 @@ def load(cfg: dict, name: str, dev):
 
 # -- 4. decision -------------------------------------------------------------------------------------------------------
 
+def _months_before(ym: str, n: int) -> str:
+    y, m = int(ym[:4]), int(ym[5:7]) - n
+    while m < 1:
+        y, m = y - 1, m + 12
+    return f"{y}-{m:02d}"
+
+
 def decide(photo: str | None, p_pv: float | None, thr: float, built: str | None, s2_status: str | None, first_seen: str | None,
            grw: dict | None = None) -> dict:
     """recommendation from the photo month, the PV probability on the photo and the Sentinel-2 history
@@ -305,9 +334,12 @@ def decide(photo: str | None, p_pv: float | None, thr: float, built: str | None,
             return {"empfehlung": "bestaetigen", "grund": f"PV auf dem Luftbild {photo}"}
         if s2_status in ("gebaut",) and built and built >= photo:
             return {"empfehlung": "pruefen", "grund": f"keine PV auf dem Luftbild {photo}, Sentinel-2: Bau {built}"}
-        if s2_status in ("keine_aenderung", "vor", None):
+        recent = bool(first_seen) and photo >= _months_before(first_seen[:7], 12)
+        if s2_status in ("keine_aenderung", "vor") or s2_status is None and recent:
             return {"empfehlung": "verwerfen", "grund": f"keine PV auf dem Luftbild {photo}"
                     + (", Sentinel-2 ohne Bau" if s2_status == "keine_aenderung" else "")}
+        if s2_status is None:                     # an older photo cannot rule out a plant built since (01.12.2026: 6 of 20 confirmed)
+            return {"empfehlung": "pruefen", "grund": f"keine PV auf dem Luftbild {photo} (älter als ein Jahr), Sentinel-2-Rückschau fehlt"}
         return {"empfehlung": "pruefen", "grund": f"keine PV auf dem Luftbild {photo}, Sentinel-2 unklar"}
     # photo too old (or none): Sentinel-2 history decides
     if s2_status == "gebaut":
@@ -348,24 +380,36 @@ def run(job, cfg: dict):
         return cands[0] if cands else None
 
     if step in ("dates", "all") and reg.get("cc") == "PL":
-        rows = [r for r in _candidates(con, region) if "luftbild_monat" not in (r[3] or {})]
+        rows = [r for r in _candidates(con, region) if "luftbild_quelle" not in (r[3] or {})]
         rows = rows[: int(p["max"])] if p.get("max") else rows
-        ts = time_source()
         job.total, job.done = len(rows), 0
-        job.log(f"Aufnahmemonat des Luftbilds für {len(rows)} Kandidaten (GUGiK, Zeitachse) …")
+        job.log(f"Aufnahmemonat des Luftbilds für {len(rows)} Kandidaten (GUGiK, Zeitachse; 25-cm-Ebene als Ergänzung) …")
 
         def one(r):
             try:
-                return r[0], photo_month(ts, wkb.loads(bytes(r[1])))
+                return r[0], newest_photo(wkb.loads(bytes(r[1])))
             except Exception as e:                                   # noqa: BLE001
-                return r[0], "fehler:" + str(e)[:80]
+                return r[0], ("fehler:" + str(e)[:80], None)
+        n = {"high": 0, "std": 0, "ohne": 0, "fehler": 0}
         with ThreadPoolExecutor(2) as ex:
-            for fid, m in ex.map(one, rows):
+            for fid, (m, kind) in ex.map(one, rows):
                 job.check_cancel()
-                if m and not m.startswith("fehler"):
-                    con.execute("UPDATE freiflaeche SET quellen = quellen || jsonb_build_object('luftbild_monat', %s::text) WHERE id = %s",
-                                [m, fid])
+                if m and m.startswith("fehler"):
+                    n["fehler"] += 1
+                elif m:
+                    old = (next(r for r in rows if r[0] == fid)[3] or {}).get("luftbild_quelle")
+                    con.execute("UPDATE freiflaeche SET quellen = quellen || jsonb_build_object('luftbild_monat', %s::text, "
+                                "'luftbild_quelle', %s::text) WHERE id = %s", [m, kind, fid])
+                    if kind != (old or "high"):                       # the chip was cut from the other layer: cut it again
+                        f = os.path.join(d, "chips", fid + ".jpg")
+                        for x in (f, f[:-4] + ".png", f[:-4] + ".npz"):
+                            if os.path.exists(x):
+                                os.remove(x)
+                    n[kind] += 1
+                else:
+                    n["ohne"] += 1
                 job.step()
+        job.log("Aufnahmemonat: " + ", ".join(f"{k} {v}" for k, v in n.items()))
     if step in ("chips", "all"):
         want = {r[0] for r in _candidates(con, region)}
         if p.get("with_training", True):
@@ -377,13 +421,18 @@ def run(job, cfg: dict):
         job.total, job.done = len(todo), 0
         job.log(f"Luftbild-Ausschnitte: {len(todo)} neu")
 
+        kinds = dict(con.execute("SELECT id, quellen->>'luftbild_quelle' FROM freiflaeche WHERE id = ANY(%s)", [todo]).fetchall())
+
         def onec(fid):
             g = wkb.loads(bytes(geo_rows[fid]))
-            s = src_for(g)
+            s = time_source("std") if kinds.get(fid) == "std" else src_for(g)
             if s is None:
                 return fid, None
             try:
                 img, mask = chip(s, g)
+                if sources.blank_fraction(img) > 0.5 and s.id == "pl-gugik":     # high-resolution layer blank: 25-cm layer
+                    s = time_source("std")
+                    img, mask = chip(s, g)
                 if sources.blank_fraction(img) > 0.5:
                     return fid, None
                 save_chip(d, fid, img, mask)
