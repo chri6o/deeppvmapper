@@ -1138,13 +1138,14 @@ def test_fine_decide_old_photo_without_history_is_not_rejected():
 def test_fine_decide_with_score():
     from pvmapper.ground import fine
     # open case + sure score → confirm; + low score and a photo without PV → reject
-    assert fine.decide("2024-10", 0.05, 0.5, None, None, "2026-09-01", None, 0.97)["empfehlung"] == "bestaetigen"
-    assert fine.decide("2024-10", 0.05, 0.5, None, None, "2026-09-01", None, 0.05)["empfehlung"] == "verwerfen"
-    assert fine.decide(None, None, 0.5, None, None, "2026-09-01", None, 0.05)["empfehlung"] == "pruefen"    # no photo: stays open
+    assert fine.decide("2024-10", 0.05, 0.5, None, None, "2026-09-01", None, 0.97, 0.95, 0.10)["empfehlung"] == "bestaetigen"
+    assert fine.decide("2024-10", 0.05, 0.5, None, None, "2026-09-01", None, 0.05, 0.95, 0.10)["empfehlung"] == "verwerfen"
+    assert fine.decide(None, None, 0.5, None, None, "2026-09-01", None, 0.05, 0.95, 0.10)["empfehlung"] == "pruefen"    # no photo: stays open
     # a rejection against a sure score goes back to the hand check; S2 'no change' is not overridden by the score
-    assert fine.decide("2026-08", 0.05, 0.5, None, None, "2026-09-01", None, 0.98)["empfehlung"] == "pruefen"
-    assert fine.decide(None, None, 0.5, None, "keine_aenderung", "2026-09-01", None, 0.98)["empfehlung"] == "pruefen"
+    assert fine.decide("2026-08", 0.05, 0.5, None, None, "2026-09-01", None, 0.98, 0.95, 0.10)["empfehlung"] == "pruefen"
+    assert fine.decide(None, None, 0.5, None, "keine_aenderung", "2026-09-01", None, 0.98, 0.95, 0.10)["empfehlung"] == "pruefen"
     assert fine.decide("2024-10", 0.05, 0.5, None, None, "2026-09-01")["empfehlung"] == "pruefen"           # no score: as before
+    assert fine.decide("2024-10", 0.05, 0.5, None, None, "2026-09-01", None, 0.99)["empfehlung"] == "pruefen"  # default: rule off
 
 
 def test_rerank_edge_features_and_geometries():

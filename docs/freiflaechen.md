@@ -267,6 +267,8 @@ Ausnahme: Ein GRW-Treffer, auf dessen neuerem Luftbild keine PV zu sehen ist, ge
   Sentinel-1) mit: ein offener Fall („prüfen“) mit Score ≥ 0,95 wird bestätigt, sofern Sentinel-2 nicht „kein Bau“ zeigt; ein
   offener Fall mit Score ≤ 0,10 und Luftbild ohne PV wird verworfen; ein „verwerfen“ gegen einen Score ≥ 0,95 geht zurück auf
   „prüfen“. Schwellen: `ground_fine_score_hi` / `ground_fine_score_lo`; vor dem Einsatz an den Handprüfungen kontrollieren.
+  Kontrolle 02.12. mit Modell 2026-09b: von 11 geprüften PL-Funden mit Score ≥ 0,95 waren nur 5 PV, von 34 mit ≤ 0,10 waren 8 PV –
+  Regel bis zur Kalibrierung mit dem neuen Modell abgeschaltet (Voreinstellung 2 / −1).
 - **Prüfdialog:** zeigt den Score und den Radarkontrast (VV/VH zur Umgebung, Flanke); Modulfelder liegen in VV rund 3 dB unter
   ihrer Umgebung.
 - **Flanken:** neuer Testschritt `edges` (`e2`, `e1`): schmaler Streifen innen gegen schmalen Streifen außen (je 20 m) für

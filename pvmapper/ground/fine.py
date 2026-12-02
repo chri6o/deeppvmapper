@@ -317,7 +317,10 @@ def _months_before(ym: str, n: int) -> str:
     return f"{y}-{m:02d}"
 
 
-SCORE_HI, SCORE_LO = 0.95, 0.10      # second-check score (incl. Sentinel-1): sure enough to confirm / to reject with a photo
+# second-check score (incl. Sentinel-1): sure enough to confirm / to reject with a photo. Off (2 / -1) until calibrated on the
+# hand reviews: with model 2026-09b only 5 of 11 reviewed PL finds with score >= 0.95 were PV, and 8 of 34 with <= 0.10 were PV
+# (02.12.2026). Set ground_fine_score_hi / _lo once a model reaches about 90 % in both tails.
+SCORE_HI, SCORE_LO = 2.0, -1.0
 
 
 def decide(photo: str | None, p_pv: float | None, thr: float, built: str | None, s2_status: str | None, first_seen: str | None,
