@@ -124,12 +124,25 @@ const G_REASON_BTN = [["acker", "≡", "Acker", "A"], ["wiese", "ᐯ", "Wiese", 
 const G_EMP_ICON = { bestaetigen: '<b style="color:var(--ok)" title="Luftbild: PV sichtbar">✓</b>',
   verwerfen: '<b style="color:var(--bad)" title="Luftbild/Sentinel-2: keine PV">✗</b>', pruefen: '<b style="color:#b07d00" title="Luftbild zu alt oder unklar">?</b>' };
 const G_EMP_TXT = { bestaetigen: "Empfehlung: bestätigen", verwerfen: "Empfehlung: verwerfen", pruefen: "Empfehlung: von Hand prüfen" };
+// Sentinel-1 contrast for the hand check: panel fields are darker in VV than their surroundings (about −3 dB), fields are not
+function groundRadarHtml(p) {
+  const n = p.quellen?.nachpruefung, r = n?.radar;
+  if (!n) return "";
+  const dB = (v) => (v > 0 ? "+" : "") + Number(v).toFixed(1).replace(".", ",") + " dB";
+  let t = `Nachprüf-Modell ${Math.round((n.wert || 0) * 100)} %`;
+  if (r && r.d_vv != null) {
+    const pv = r.d_vv <= -1.5;
+    t += ` · Radar VV ${dB(r.d_vv)} ggü. Umgebung${r.d_vh != null ? `, VH ${dB(r.d_vh)}` : ""}` +
+      `${r.flanke_vv != null ? `, Flanke ${dB(r.flanke_vv)}` : ""} – ${pv ? "typisch für Modulfelder" : "untypisch für Modulfelder"}`;
+  }
+  return `<div class="muted gradar">${esc(t)}</div>`;
+}
 function groundFineHtml(p) {
   const f = p.quellen?.feinpruefung;
-  if (!f) return "";
+  if (!f) return groundRadarHtml(p);
   return `<div class="gfine ${esc(f.empfehlung)}"><b>${esc(G_EMP_TXT[f.empfehlung] || f.empfehlung)}</b> – ${esc(f.grund || "")}` +
     `<br><span class="muted">Luftbild ${esc(f.luftbild_monat || "?")}${f.pv_luftbild != null ? `, PV-Wahrscheinlichkeit ${Math.round(f.pv_luftbild * 100)} %` : ""}` +
-    `${f.s2 ? `, Sentinel-2: ${esc(f.s2)}${f.gebaut ? " " + esc(f.gebaut) : ""}` : ""}</span></div>`;
+    `${f.s2 ? `, Sentinel-2: ${esc(f.s2)}${f.gebaut ? " " + esc(f.gebaut) : ""}` : ""}</span></div>` + groundRadarHtml(p);
 }
 function groundReviewHtml(p) {
   const last = (p.historie || []).slice(-1)[0], open = p.pruefstatus === "kandidat";

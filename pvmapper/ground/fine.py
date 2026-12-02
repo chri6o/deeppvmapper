@@ -317,8 +317,29 @@ def _months_before(ym: str, n: int) -> str:
     return f"{y}-{m:02d}"
 
 
+SCORE_HI, SCORE_LO = 0.95, 0.10      # second-check score (incl. Sentinel-1): sure enough to confirm / to reject with a photo
+
+
 def decide(photo: str | None, p_pv: float | None, thr: float, built: str | None, s2_status: str | None, first_seen: str | None,
-           grw: dict | None = None) -> dict:
+           grw: dict | None = None, score: float | None = None, hi: float = SCORE_HI, lo: float = SCORE_LO) -> dict:
+    """rules on the photo and the history (_decide), then the second-check score (incl. Sentinel-1; Christoph 02.12.2026):
+    an open case with a sure score is confirmed, an open case with a low score and a photo without PV rejected, and a
+    rejection against a sure score goes back to the hand check"""
+    d = _decide(photo, p_pv, thr, built, s2_status, first_seen, grw)
+    if score is None:
+        return d
+    sc = f"Nachprüf-Modell {score:.2f}"
+    if d["empfehlung"] == "pruefen" and score >= hi and s2_status != "keine_aenderung":
+        return {"empfehlung": "bestaetigen", "grund": f"{sc} (sicher); vorher: {d['grund']}"}
+    if d["empfehlung"] == "pruefen" and score <= lo and photo and p_pv is not None and p_pv < thr:
+        return {"empfehlung": "verwerfen", "grund": f"{sc} (niedrig) und keine PV auf dem Luftbild {photo}"}
+    if d["empfehlung"] == "verwerfen" and score >= hi:
+        return {"empfehlung": "pruefen", "grund": f"Widerspruch: {d['grund']}, aber {sc}"}
+    return d
+
+
+def _decide(photo: str | None, p_pv: float | None, thr: float, built: str | None, s2_status: str | None, first_seen: str | None,
+            grw: dict | None = None) -> dict:
     """recommendation from the photo month, the PV probability on the photo and the Sentinel-2 history
     (built = build month 'YYYY-MM' from history, s2_status = ground_history status: gebaut | vor | keine_aenderung | …;
     grw = quellen.grw, a Global Renewables Watch plant overlapping the find: independent detection on PlanetScope)"""
@@ -465,8 +486,11 @@ def run(job, cfg: dict):
         n = {}
         for fid, _, first_seen, q in rows:
             st, built = hist.get(fid, (None, None))
+            nach = (q or {}).get("nachpruefung") or {}
             dec = decide((q or {}).get("luftbild_monat"), ps.get(fid), thr, built, st,
-                         first_seen.isoformat() if first_seen else None, (q or {}).get("grw"))
+                         first_seen.isoformat() if first_seen else None, (q or {}).get("grw"), nach.get("wert"),
+                         float(p.get("score_hi", cfg.get("ground_fine_score_hi", SCORE_HI))),
+                         float(p.get("score_lo", cfg.get("ground_fine_score_lo", SCORE_LO))))
             dec.update({"modell": name, "pv_luftbild": round(ps[fid], 3) if fid in ps else None,
                         "luftbild_monat": (q or {}).get("luftbild_monat"), "s2": st, "gebaut": built})
             con.execute("UPDATE freiflaeche SET quellen = quellen || jsonb_build_object('feinpruefung', %s::jsonb) WHERE id = %s",

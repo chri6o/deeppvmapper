@@ -1133,3 +1133,35 @@ def test_fine_decide_old_photo_without_history_is_not_rejected():
     assert fine.decide("2026-05", 0.05, 0.5, None, None, "2026-09-01")["empfehlung"] == "pruefen"
     assert fine.decide("2026-07", 0.05, 0.5, None, None, "2026-09-01")["empfehlung"] == "verwerfen"
     assert fine.decide("2014-03", 0.05, 0.5, None, "keine_aenderung", "2026-09-01")["empfehlung"] == "verwerfen"
+
+
+def test_fine_decide_with_score():
+    from pvmapper.ground import fine
+    # open case + sure score → confirm; + low score and a photo without PV → reject
+    assert fine.decide("2024-10", 0.05, 0.5, None, None, "2026-09-01", None, 0.97)["empfehlung"] == "bestaetigen"
+    assert fine.decide("2024-10", 0.05, 0.5, None, None, "2026-09-01", None, 0.05)["empfehlung"] == "verwerfen"
+    assert fine.decide(None, None, 0.5, None, None, "2026-09-01", None, 0.05)["empfehlung"] == "pruefen"    # no photo: stays open
+    # a rejection against a sure score goes back to the hand check; S2 'no change' is not overridden by the score
+    assert fine.decide("2026-08", 0.05, 0.5, None, None, "2026-09-01", None, 0.98)["empfehlung"] == "pruefen"
+    assert fine.decide(None, None, 0.5, None, "keine_aenderung", "2026-09-01", None, 0.98)["empfehlung"] == "pruefen"
+    assert fine.decide("2024-10", 0.05, 0.5, None, None, "2026-09-01")["empfehlung"] == "pruefen"           # no score: as before
+
+
+def test_rerank_edge_features_and_geometries():
+    import numpy as np
+    from shapely.geometry import shape
+    from pvmapper.ground import rerank
+    win = ["2026-07", "2026-08"]
+    inner = {m: [800, 900, 1000, 1500, 2000, 1800] for m in win}
+    outer = {m: [400, 600, 500, 3000, 2200, 1400] for m in win}
+    f = rerank.edge_features(inner, outer, win, radar=False)
+    assert f["e2_n"] == 2 and f["e_d_ndvi"] < -0.3 and f["e_d_bright"] < 0.1
+    r = rerank.edge_features({m: [0.03, 0.006] for m in win}, {m: [0.08, 0.012] for m in win}, win, radar=True)
+    assert r["e1_n"] == 2 and r["e_d_vv"] < -4
+    sh = rerank.add_sharpness({"e_d_vv": -3.0, "s1_d_vv": -3.4, "e_d_bright": 0.02, "d_bright": 0.04})
+    assert 0.8 < sh["e_sharp_vv"] < 0.95 and sh["e_sharp_bright"] == 0.5
+    fc = rerank.edge_geometries([("1", sq(13.0, 52.0, 200)), ("2", sq(13.004, 52.0, 200))])
+    parts = [shape(x["geometry"]) for x in fc["features"]]
+    assert len(parts) == 4 and [x["properties"]["teil"] for x in fc["features"]] == ["innen", "aussen", "innen", "aussen"]
+    assert not parts[1].intersects(sq(13.004, 52.0, 199)) and not parts[1].intersects(parts[3].buffer(-1e-7))
+    assert np.isnan(rerank._matrix([{}], ["e_d_vv"])[0, 0])

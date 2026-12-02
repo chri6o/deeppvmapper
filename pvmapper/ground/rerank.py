@@ -224,6 +224,70 @@ def s1_features(fence: dict[str, list], ring: dict[str, list], window: list[str]
     return {k: (round(v, 3) if isinstance(v, float) else v) for k, v in out.items()}
 
 
+def edge_features(inner: dict[str, list], outer: dict[str, list], window: list[str], radar: bool) -> dict:
+    """the flank at the fence: a narrow band inside against a narrow band outside (instead of the wide ring). A plant ends
+    abruptly at its fence – a step from one 10-m pixel to the next; fields, meadows and fallow grade into their
+    surroundings. Mean difference over the window (S2: brightness, NDVI, SWIR index; S1: VV, VH in dB)."""
+    w = [m for m in window if m in inner and m in outer]
+    if radar:
+        w = [m for m in w if min(inner[m][:2] + outer[m][:2]) > 0]
+        if not w:
+            return {"e1_n": 0}
+        db = lambda x: 10 * math.log10(max(float(x), 1e-6))          # noqa: E731
+        out = {"e_d_vv": float(np.mean([db(inner[m][0]) - db(outer[m][0]) for m in w])),
+               "e_d_vh": float(np.mean([db(inner[m][1]) - db(outer[m][1]) for m in w])), "e1_n": len(w)}
+    else:
+        if not w:
+            return {"e2_n": 0}
+        bright = lambda v: sum(v[:4]) / 4                            # noqa: E731
+        ndvi = lambda v: (v[3] - v[2]) / (v[3] + v[2]) if (v[3] + v[2]) else 0.0       # noqa: E731
+        swir = lambda v: (v[4] - v[5]) / max(v[4] + v[5], 1)          # noqa: E731
+        out = {"e_d_bright": float(np.mean([bright(inner[m]) - bright(outer[m]) for m in w])) / 1000,
+               "e_d_ndvi": float(np.mean([ndvi(inner[m]) - ndvi(outer[m]) for m in w])),
+               "e_d_swir": float(np.mean([swir(inner[m]) - swir(outer[m]) for m in w])), "e2_n": len(w)}
+    return {k: (round(v, 4) if isinstance(v, float) else v) for k, v in out.items()}
+
+
+def add_sharpness(f: dict) -> dict:
+    """share of the contrast to the wide ring that already shows across the fence (1 = sharp step, 0 = gradual)"""
+    out = {}
+    if f.get("e_d_bright") is not None and f.get("d_bright"):
+        out["e_sharp_bright"] = round(max(-2.0, min(2.0, f["e_d_bright"] / f["d_bright"])), 3) if abs(f["d_bright"]) > 0.005 else 0.0
+    if f.get("e_d_vv") is not None and f.get("s1_d_vv"):
+        out["e_sharp_vv"] = round(max(-2.0, min(2.0, f["e_d_vv"] / f["s1_d_vv"])), 3) if abs(f["s1_d_vv"]) > 0.3 else 0.0
+    return out
+
+
+def edge_geometries(items: list[tuple[str, object]], band_m: float = 20, tol_m: float = 5) -> dict:
+    """polygon i: inner band (up to `band_m` inside the outline) at 2i, outer band (up to `band_m` outside, minus every
+    polygon of the group and the outer bands already taken) at 2i+1; same precautions as geometries()"""
+    import shapely
+    G = 0.1
+    clean = lambda x: _polygonal(shapely.set_precision(shapely.make_valid(x), G))           # noqa: E731
+    polys = []
+    for fid, g in items:
+        m = geo.reproject(g, "EPSG:4326", "EPSG:3035")
+        polys.append((fid, clean(m.simplify(tol_m, preserve_topology=True)) or clean(m.convex_hull)))
+    allp = shapely.set_precision(shapely.union_all([x for _, x in polys], grid_size=G), G)
+    feats, taken = [], None
+    for fid, x in polys:
+        inner = clean(shapely.difference(x, x.buffer(-band_m, 4), grid_size=G)) or x
+        o = clean(shapely.difference(clean(x.buffer(band_m, 4)), allp.buffer(1, 4), grid_size=G))
+        if o is not None and taken is not None:
+            o = clean(shapely.difference(o, taken, grid_size=G))
+        if o is None:
+            from shapely.geometry import box as _box
+            b = x.bounds
+            o = _box(b[2] + 2, b[1], b[2] + band_m, b[3])
+        t = o.buffer(2, 4)
+        taken = t if taken is None else shapely.set_precision(shapely.union(taken, t, grid_size=G), G)
+        for teil, y in (("innen", inner), ("aussen", o)):
+            w = shapely.set_precision(geo.reproject(y, "EPSG:3035", "EPSG:4326"), 1e-7)
+            feats.append({"type": "Feature", "properties": {"fid": fid, "teil": teil},
+                          "geometry": (_polygonal(shapely.make_valid(w)) or w).__geo_interface__})
+    return {"type": "FeatureCollection", "features": feats}
+
+
 def _months(start: str, end: str) -> list[str]:
     a, b = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
     out = []
@@ -283,7 +347,10 @@ def _polygonal(x):
     return MultiPolygon(ps) if ps else None
 
 
-SENSORS = {"s2": {"done_key": "n_months", "name": "Sentinel-2"}, "s1": {"done_key": "s1_n", "name": "Sentinel-1"}}
+SENSORS = {"s2": {"done_key": "n_months", "name": "Sentinel-2"}, "s1": {"done_key": "s1_n", "name": "Sentinel-1"},
+           "e2": {"done_key": "e2_n", "name": "Sentinel-2-Flanken"}, "e1": {"done_key": "e1_n", "name": "Sentinel-1-Flanken"}}
+# edge ("Flanken") features, tested before they join FEATURES (decision Christoph 02.12.2026)
+FEATURES_EDGE = ["e_d_bright", "e_d_ndvi", "e_d_swir", "e_d_vv", "e_d_vh", "e_sharp_bright", "e_sharp_vv"]
 
 
 def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 80, sensor: str = "s2") -> int:
@@ -318,8 +385,8 @@ def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 80, sensor: st
                 _store_group(con, region, month, g, f, win, sensor)
                 job.step()
                 continue
-            fc = geometries(g)
-            make = build_s1 if sensor == "s1" else build
+            fc = edge_geometries(g) if sensor in ("e1", "e2") else geometries(g)
+            make = build_s1 if sensor in ("s1", "e1") else build
             bj = coarse.retry(lambda: make(conn, fc, start, end).create_job(
                 title=f"pvmapper Nachprüfung {sensor} {region} {key(g)}", out_format="JSON"), job, "Auftrag anlegen")
             coarse.retry(bj.start, job, "Auftrag starten")
@@ -386,9 +453,11 @@ def build_s1(conn, fc: dict, start: str, end: str):
 
 
 def _store_group(con, region, month, group, path, win, sensor="s2"):
-    res = history.parse_result(open(path).read(), 2 * len(group), 2 if sensor == "s1" else None)
+    res = history.parse_result(open(path).read(), 2 * len(group), 2 if sensor in ("s1", "e1") else None)
     for k, (idx, _) in enumerate(group):
-        f = s1_features(res[2 * k], res[2 * k + 1], win) if sensor == "s1" else s2_features(res[2 * k], res[2 * k + 1], win, [])
+        a, b = res[2 * k], res[2 * k + 1]
+        f = (s1_features(a, b, win) if sensor == "s1" else edge_features(a, b, win, sensor == "e1") if sensor in ("e1", "e2")
+             else s2_features(a, b, win, []))
         con.execute("UPDATE ground_scan_poly SET feats = feats || %s::jsonb WHERE region = %s AND month = %s AND idx = %s",
                     [json.dumps(f), region, month, int(idx)])
 
@@ -441,6 +510,7 @@ def labels(con, cfg: dict, region: str, month: str) -> dict:
 # -- model -------------------------------------------------------------------------------------------------------------
 
 def _matrix(rows, features: list[str] | None = None) -> np.ndarray:
+    rows = [{**f, **add_sharpness(f)} for f in rows]
     return np.array([[(f.get(k) if f.get(k) is not None else np.nan) for k in (features or FEATURES)] for f in rows], dtype=float)
 
 
@@ -468,14 +538,15 @@ def metrics(y, s, ha, thr) -> dict:
     return out
 
 
-def train(con, cfg: dict, regions: list[str], name: str, log=print) -> dict:
+def train(con, cfg: dict, regions: list[str], name: str, log=print, features: list[str] | None = None) -> dict:
     from sklearn.ensemble import HistGradientBoostingClassifier
     from sklearn.model_selection import GroupKFold
     rows = con.execute("SELECT feats, label, split, area_m2, ST_X(ST_Centroid(geom)), ST_Y(ST_Centroid(geom)) FROM ground_scan_poly "
                        "WHERE region = ANY(%s) AND label IS NOT NULL AND feats ? 'n_months'", [regions]).fetchall()
     if len(rows) < 100:
         raise RuntimeError(f"Zu wenige Flächen mit Label und Sentinel-2-Merkmalen ({len(rows)}).")
-    X = _matrix([r[0] for r in rows])
+    feats = features or FEATURES
+    X = _matrix([r[0] for r in rows], feats)
     y = np.array([r[1] for r in rows])
     tr = np.array([r[2] != "test" for r in rows])
     ha = np.array([(r[3] or 0) / 1e4 for r in rows])
@@ -489,21 +560,21 @@ def train(con, cfg: dict, regions: list[str], name: str, log=print) -> dict:
     thr = _recall_threshold(y[tr], oof, ha[tr])
     model = mk().fit(X[tr], y[tr])
     st = model.predict_proba(X[~tr])[:, 1] if (~tr).any() else np.array([])
-    rep = {"name": name, "regionen": regions, "merkmale": FEATURES, "schwelle": round(thr, 3),
+    rep = {"name": name, "regionen": regions, "merkmale": feats, "schwelle": round(thr, 3),
            "training_oof": metrics(y[tr], oof, ha[tr], thr),
            "test": metrics(y[~tr], st, ha[~tr], thr) if len(st) else None, "erstellt": dt.datetime.now().isoformat(timespec="seconds")}
     try:
         from sklearn.inspection import permutation_importance
         if len(st):
             pi = permutation_importance(model, X[~tr], y[~tr], n_repeats=5, random_state=1, scoring="roc_auc")
-            rep["wichtigkeit"] = dict(sorted(((k, round(float(v), 4)) for k, v in zip(FEATURES, pi.importances_mean)),
+            rep["wichtigkeit"] = dict(sorted(((k, round(float(v), 4)) for k, v in zip(feats, pi.importances_mean)),
                                              key=lambda kv: -kv[1])[:12])
     except Exception:                                                # noqa: BLE001
         pass
     d = os.path.join(cfg.get("ground_dir") or os.path.join(cfg.get("jobs_dir") or "jobs", "_ground"), "rerank")
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, f"{name}.pkl"), "wb") as f:
-        pickle.dump({"model": model, "features": FEATURES, "threshold": thr}, f)
+        pickle.dump({"model": model, "features": feats, "threshold": thr}, f)
     json.dump(rep, open(os.path.join(d, f"{name}.json"), "w"), ensure_ascii=False, indent=1)
     t, o = rep["test"] or {}, rep["training_oof"]
     log(f"Nachprüf-Modell {name}: {len(rows)} Flächen ({int(y.sum())} PV), Schwelle {thr:.2f}. "
@@ -534,10 +605,14 @@ def apply(con, cfg: dict, region: str, month: str, name: str, log=print) -> dict
         n = con.execute("""
           UPDATE freiflaeche f SET konfidenz = x.s, updated_at = now(),
                  quellen = f.quellen || jsonb_build_object('nachpruefung', jsonb_build_object('modell', %s::text, 'wert', x.s, 'schwelle', %s::real,
-                                                                                              'monat', %s::text))
-          FROM (SELECT f2.id, max(p.score) s FROM freiflaeche f2 JOIN ground_scan_poly p ON p.region = %s AND p.month = %s
+                                                                                              'monat', %s::text, 'radar', x.radar))
+          FROM (SELECT DISTINCT ON (f2.id) f2.id, p.score s,
+                       -- radar contrast for the review dialog (Christoph 02.12.2026: Sentinel-1 should support the hand check)
+                       jsonb_strip_nulls(jsonb_build_object('d_vv', p.feats->'s1_d_vv', 'd_vh', p.feats->'s1_d_vh',
+                                         'ratio', p.feats->'s1_ratio', 'flanke_vv', p.feats->'e_d_vv')) radar
+                FROM freiflaeche f2 JOIN ground_scan_poly p ON p.region = %s AND p.month = %s
                   AND p.geom && f2.geom_zaun AND ST_Area(ST_Intersection(p.geom, f2.geom_zaun)) > 0.3 * ST_Area(f2.geom_zaun)
-                WHERE f2.region = %s AND f2.herkunft = 'suche' GROUP BY f2.id) x
+                WHERE f2.region = %s AND f2.herkunft = 'suche' ORDER BY f2.id, p.score DESC NULLS LAST) x
           WHERE f.id = x.id""", [name, round(m["threshold"], 3), month, region, month, region]).rowcount
     keep = int((s >= m["threshold"]).sum())
     log(f"Nachprüfung {region} {month} mit {name}: {len(s)} Flächen, {keep} über der Schwelle {m['threshold']:.2f}; "
@@ -569,7 +644,7 @@ def reject_low(con, cfg: dict, region: str, max_score: float = 0.1, log=print) -
 # -- job ---------------------------------------------------------------------------------------------------------------
 
 def run(job, cfg: dict):
-    """job kind 'ground_rerank': params step (polys | s2 | s1 | labels | train | apply | reject_low | all), regions (list) or region, month,
+    """job kind 'ground_rerank': params step (polys | s2 | s1 | edges | e2 | e1 | labels | train | apply | reject_low | all), regions (list) or region, month,
     model (name for train/apply), chunk (polygons per openEO job, default 80)"""
     p = job.params
     regs = p.get("regions") or [p.get("region") or cfg.get("ground_pilot")]
@@ -587,11 +662,15 @@ def run(job, cfg: dict):
             s2(con, cfg, r, month, job, int(p.get("chunk") or 80))
         if step in ("s1", "all") and not p.get("no_s1"):
             s2(con, cfg, r, month, job, int(p.get("chunk") or 80), sensor="s1")
+        if step in ("edges", "e2"):                     # test step, not part of 'all' until it proves itself
+            s2(con, cfg, r, month, job, int(p.get("chunk") or 80), sensor="e2")
+        if step in ("edges", "e1"):
+            s2(con, cfg, r, month, job, int(p.get("chunk") or 80), sensor="e1")
         if step in ("labels", "all", "train"):
             lab = labels(con, cfg, r, month)
             job.log(f"Labels {r}: " + ", ".join(f"{k} {v}" for k, v in sorted(lab.items())))
     if step in ("train", "all") and not p.get("no_train"):
-        rep = train(con, cfg, regs, name, job.log)
+        rep = train(con, cfg, regs, name, job.log, FEATURES + FEATURES_EDGE if p.get("edges") else None)
         out["test"] = rep.get("test")
     if step == "apply":
         for r in regs:
