@@ -280,7 +280,8 @@ def edge_geometries(items: list[tuple[str, object]], band_m: float = 20, tol_m: 
             b = x.bounds
             o = _box(b[2] + 2, b[1], b[2] + band_m, b[3])
         t = o.buffer(2, 4)
-        taken = t if taken is None else shapely.set_precision(shapely.union(taken, t, grid_size=G), G)
+        # keep only the polygonal part: the union on the grid can leave slivers as lines → 'Overlay input is mixed-dimension'
+        taken = t if taken is None else _polygonal(shapely.set_precision(shapely.union(taken, t, grid_size=G), G)) or taken
         for teil, y in (("innen", inner), ("aussen", o)):
             w = shapely.set_precision(geo.reproject(y, "EPSG:3035", "EPSG:4326"), 1e-7)
             feats.append({"type": "Feature", "properties": {"fid": fid, "teil": teil},
@@ -326,7 +327,7 @@ def geometries(items: list[tuple[str, object]], tol_m: float = 5, inner_m: float
             if r.intersects(keep_out) or (taken is not None and r.intersects(taken)):
                 r = _box(b[0] - outer_m - 20, b[1] - outer_m - 20, b[0] - outer_m, b[1] - outer_m)
         t = r.buffer(2, 4)
-        taken = t if taken is None else shapely.set_precision(shapely.union(taken, t, grid_size=G), G)
+        taken = t if taken is None else _polygonal(shapely.set_precision(shapely.union(taken, t, grid_size=G), G)) or taken
         for teil, y in (("flaeche", x), ("ring", r)):
             w = shapely.set_precision(geo.reproject(y, "EPSG:3035", "EPSG:4326"), 1e-7)
             feats.append({"type": "Feature", "properties": {"fid": fid, "teil": teil},
@@ -361,8 +362,13 @@ def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 80, sensor: st
     sen = SENSORS[sensor]
     start, end = coarse.window(month, int(cfg.get("ground_scan_months", 3)))
     win = _months(start, end)
+    lab = "AND label IS NOT NULL" if sensor in ("e1", "e2") and not cfg.get("_edges_all") else ""   # edge test: labelled ones
     rows = con.execute(f"SELECT idx, ST_AsBinary(geom) FROM ground_scan_poly WHERE region = %s AND month = %s "
-                       f"AND NOT feats ? '{sen['done_key']}' ORDER BY idx", [region, month]).fetchall()
+                       f"AND NOT feats ? '{sen['done_key']}' {lab} ORDER BY md5(region || idx::text)", [region, month]).fetchall()
+    if lab and cfg.get("_edges_max"):
+        rows = sorted(rows[: int(cfg["_edges_max"])])
+    else:
+        rows = sorted(rows)
     items = [(str(i), wkb.loads(bytes(g))) for i, g in rows]
     if not items:
         job.log(f"{sen['name']}-Merkmale: nichts zu tun")
@@ -662,6 +668,8 @@ def run(job, cfg: dict):
             s2(con, cfg, r, month, job, int(p.get("chunk") or 80))
         if step in ("s1", "all") and not p.get("no_s1"):
             s2(con, cfg, r, month, job, int(p.get("chunk") or 80), sensor="s1")
+        if step in ("edges", "e1", "e2"):
+            cfg = {**cfg, "_edges_all": bool(p.get("all_polys")), "_edges_max": p.get("max_per_region")}
         if step in ("edges", "e2"):                     # test step, not part of 'all' until it proves itself
             s2(con, cfg, r, month, job, int(p.get("chunk") or 80), sensor="e2")
         if step in ("edges", "e1"):
