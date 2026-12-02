@@ -228,3 +228,35 @@ Flächen eine Sentinel-2-Rückschau; ohne Baudatum fällt der ganze Bestand ins 
 - **Vergleich:** MaStR brutto (DC), Inbetriebnahme je Quartal 2020–2025, Einheiten ab 500 kW.
 - **Auswertung:** Abweichung je Quartal und Jahr, Anteil der MW mit falschem Quartal, Korrekturfaktoren (Trefferquote,
   Fehlalarme, Leistung je Fläche) für Polen.
+
+## Such- und Filterschema (Stand 02.12.2026)
+
+```mermaid
+flowchart TD
+  S([Start: Region, Suchmonat]) --> G[Grobsuche: Sentinel-2, ganze Region]
+  D1[/Sentinel-2 L2A/] --> G
+  G --> B[Abgleich mit Bestand: bekannte Anlagen markieren]
+  D2[/OSM, TZ-SAM, GRW/] --> B
+  B --> R[Register-Abgleich: nur DE, MaStR ≤20 m bestätigt, keine Einheit ≤300 m + niedriger Score verworfen]
+  D3[/MaStR/] --> R
+  R --> N[Nachprüf-Modell: Form, Umfeld, Sentinel-2, Sentinel-1 → Score]
+  D4[/Sentinel-1 GRD/] --> N
+  N --> L[Luftbild-Prüfung: neuestes Orthofoto, PV-Modell]
+  D5[/GUGiK, Landes-WMS/] --> L
+  L --> H[Sentinel-2-Rückschau: Baumonat seit 2015]
+  H --> E{GRW-Treffer?}
+  E -- ja --> OK[bestätigen]
+  E -- nein --> P{PV auf Luftbild?}
+  P -- ja --> OK
+  P -- nein / kein Bild --> X{Nicht-Bau belegt? Luftbild aus dem Suchfenster ohne PV oder Sentinel-2 ohne Bau}
+  X -- ja --> NO[verwerfen]
+  X -- nein --> Q[prüfen]
+  Q --> M[Handprüfung: Entscheid wird Trainingslabel]
+  M -. Labels .-> N
+  OK --> K[Leistung und Zubau: kWp aus Fläche, je Quartal]
+  M --> K
+  NO --> END([Ende])
+  K --> Z([Ergebnis: MW je Quartal])
+```
+
+Ausnahme: Ein GRW-Treffer, auf dessen neuerem Luftbild keine PV zu sehen ist, geht auf „prüfen“.
