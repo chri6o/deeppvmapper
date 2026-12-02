@@ -107,6 +107,7 @@ function groundPopup(p) {
     `${q.grw ? "<br>Global Renewables Watch: Bau " + esc(q.grw.jahr) + "-Q" + esc(q.grw.quartal ?? "?") : ""}` +
     (q.osm_name ? `<br><span class="muted">${esc(p.id)}</span>` : "") +
     // blind sample: no recommendation, score or radar – the hand check decides on the imagery alone
+    groundChipHtml(p) +
     (S.gBlind ? `<div class="muted">Stichprobe ${esc(q.stichprobe?.name || "")}, Nr. ${esc(q.stichprobe?.nr ?? "")} – blind: Hintergrund „Satellit“ oder „Sentinel-2“ nutzen, wo das Luftbild älter ist</div>` : groundFineHtml(p)) +
     groundReviewHtml(p);
 }
@@ -139,6 +140,15 @@ function groundRadarHtml(p) {
       `${r.flanke_vv != null ? `, Flanke ${dB(r.flanke_vv)}` : ""} – ${pv ? "typisch für Modulfelder" : "untypisch für Modulfelder"}`;
   }
   return `<div class="muted gradar">${esc(t)}</div>`;
+}
+// the cutout the orthophoto check judged: the newest official image (in Poland usually the 25-cm layer, which the map
+// background does not show); the red line is the find's outline
+function groundChipHtml(p) {
+  const q = p.quellen || {};
+  if (!q.luftbild_monat) return "";
+  const src = q.luftbild_quelle === "std" ? "GUGiK 25 cm" : q.luftbild_quelle === "high" ? "GUGiK hochaufgelöst" : "Luftbild";
+  return `<div class="gchip"><img src="/api/ground/chip/${encodeURIComponent(p.id)}.jpg" alt="Luftbild-Ausschnitt" loading="lazy" ` +
+    `onerror="this.parentNode.style.display='none'"><div class="muted">Luftbild ${esc(q.luftbild_monat)} (${esc(src)}) – Ausschnitt der Luftbild-Prüfung, Fläche rot umrandet</div></div>`;
 }
 function groundFineHtml(p) {
   const f = p.quellen?.feinpruefung;
@@ -260,8 +270,11 @@ function groundOrtho() {
   const inBox = (s) => !s.bbox || (c.lng >= s.bbox[0] && c.lat >= s.bbox[1] && c.lng <= s.bbox[2] && c.lat <= s.bbox[3]);
   const altIds = new Set(S.sources.flatMap((s) => s.alt || []));        // older flights only serve the cross-check
   const all = S.sources.filter((s) => s.enabled !== false && !altIds.has(s.id)).sort((a, b) => (a.country !== cc) - (b.country !== cc) || a.priority - b.priority);
-  const src = (mode === "auto" || mode === "ortho") ? all.find(inBox) : null;
-  if (src) { if (S.srcLayer?.srcId !== src.id) { showSource(src.id, true); if (S.srcLayer) S.srcLayer.srcId = src.id; } }
+  let src = (mode === "auto" || mode === "ortho") ? all.find(inBox) : null;
+  // Poland: the 25-cm layer carries the newest flight in the countryside; the high-resolution one is often years older there
+  if (src && src.id === "pl-gugik") src = { ...src, id: "pl-gugik-25cm", name: "GUGiK Orthofoto 25 cm (neueste Befliegung)",
+    url: "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution", layers: "Raster" };
+  if (src) { if (S.srcLayer?.srcId !== src.id) { showSourceObj(src); if (S.srcLayer) S.srcLayer.srcId = src.id; } }
   else if (S.srcLayer) { map.removeLayer(S.srcLayer); layerCtl.removeLayer(S.srcLayer); S.srcLayer = null; }
   if (mode === "ortho" && src) setBase(null);                       // only the orthophoto: no satellite underneath
   $("#g-bg-src").textContent = src ? src.name : (mode === "auto" || mode === "ortho") ? "kein Luftbild hier – Satellit" : "";
@@ -476,6 +489,14 @@ function sourceLayer(src) {
   if (!src) return null;
   if (src.type === "xyz") return L.tileLayer(src.url.replace("{z}", "{z}").replace("{y}", "{y}").replace("{x}", "{x}"), { maxZoom: 21, maxNativeZoom: src.max_zoom, attribution: src.attribution });
   return L.tileLayer.wms(src.url, { layers: src.layers, format: "image/jpeg", transparent: false, version: "1.3.0", maxZoom: 22, attribution: src.attribution });
+}
+function showSourceObj(src) {
+  if (S.srcLayer) { map.removeLayer(S.srcLayer); layerCtl.removeLayer(S.srcLayer); }
+  S.srcLayer = sourceLayer(src);
+  if (!S.srcLayer) return;
+  S.srcLayer.addTo(map); layerCtl.addOverlay(S.srcLayer, "Luftbild: " + src.name);
+  dataLayer.bringToFront();
+  if (typeof groundLayer !== "undefined" && map.hasLayer(groundLayer)) groundLayer.bringToFront();
 }
 function showSource(id, keepView) {
   const src = S.sources.find((s) => s.id === id);

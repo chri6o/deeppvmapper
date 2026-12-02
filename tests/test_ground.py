@@ -1226,3 +1226,24 @@ def test_fine_blind_sample(con):
     assert res["satellit"] == {"richtig": 0, "falsch": 1, "offen": 1} and res["luftbild"]["offen"] == 3
     assert fine.make_sample(con, "t", "TEST-probe", 1, 0, "2")["luftbild"] == 1          # a new draw replaces the old one
     assert con.execute("SELECT count(*) FROM freiflaeche WHERE quellen ? 'stichprobe'").fetchone()[0] == 1
+
+
+def test_web_ground_chip_outline(tmp_path, monkeypatch):
+    import numpy as np
+    from fastapi.testclient import TestClient
+    from pvmapper.ground import fine
+    from pvmapper.web import app as webapp
+    d = str(tmp_path / "fine")
+    monkeypatch.setattr(fine, "chip_dir", lambda cfg: (os.makedirs(d + "/chips", exist_ok=True), d)[1])
+    img = np.full((64, 64, 3), 120, np.uint8)
+    mask = np.zeros((64, 64), np.uint8); mask[16:48, 16:48] = 255
+    os.makedirs(d + "/chips", exist_ok=True)
+    fine.save_chip(d, "ff-pl-s2-TEST-1", img, mask)
+    monkeypatch.setenv("PVMAPPER_NO_SCHEDULER", "1")
+    p = tmp_path / "pvmapper.yml"
+    p.write_text(f"jobs_dir: {tmp_path}/jobs\n")
+    c = TestClient(webapp.create_app(str(p)))
+    r = c.get("/api/ground/chip/ff-pl-s2-TEST-1.jpg")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    assert c.get("/api/ground/chip/ff-pl-s2-TEST-2.jpg").status_code == 404
+    assert c.get("/api/ground/chip/..%2Fx.jpg").status_code in (400, 404)

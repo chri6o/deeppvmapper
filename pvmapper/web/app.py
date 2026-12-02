@@ -511,6 +511,27 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
                         f["properties"]["mastr"] = near[f["id"]]
             return fc
 
+    @app.get("/api/ground/chip/{fid}.jpg")
+    def ground_chip(fid: str):
+        """the orthophoto cutout the orthophoto check judged (fine.py) – shown in the review dialog, so the hand check sees
+        the same, newest image (02.12.2026: the map background showed older flights and fields where the chip had modules)"""
+        from ..ground import fine
+        if not fid.replace("-", "").replace("_", "").isalnum():
+            raise HTTPException(400, "ungültige Kennung")
+        f = os.path.join(fine.chip_dir(cfg()), "chips", fid + ".jpg")
+        if not os.path.exists(f):
+            raise HTTPException(404, "kein Ausschnitt")
+        from PIL import Image, ImageFilter
+        import numpy as np
+        img = np.asarray(Image.open(f).convert("RGB")).copy()
+        mf = f[:-4] + ".mask.png"
+        if os.path.exists(mf):                                   # outline of the find in red
+            edge = np.asarray(Image.open(mf).convert("L").filter(ImageFilter.FIND_EDGES).filter(ImageFilter.MaxFilter(3))) > 0
+            img[edge] = (230, 30, 30)
+        buf = io.BytesIO()
+        Image.fromarray(img).save(buf, "JPEG", quality=88)
+        return Response(buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
     @app.get("/api/ground/openeo/jobs")
     def ground_openeo_jobs(limit: int = 30):
         from ..ground import coarse

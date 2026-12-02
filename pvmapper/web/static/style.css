@@ -201,3 +201,5 @@ header a.sysl:hover { opacity: 1; }
 .gfine { margin: 6px 0; padding: 5px 7px; border-radius: 5px; font-size: 12px; border-left: 4px solid; }
 .gfine.bestaetigen { background: #eaf6ec; border-color: var(--ok); } .gfine.verwerfen { background: #fdecec; border-color: var(--bad); }
 .gfine.pruefen { background: #fff6e0; border-color: #e2a400; }
+
+.gchip img { width: 100%; max-width: 320px; display: block; margin: 6px 0 2px; border: 1px solid var(--line, #ccc); }
