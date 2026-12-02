@@ -1166,3 +1166,18 @@ def test_rerank_edge_features_and_geometries():
     assert len(parts) == 4 and [x["properties"]["teil"] for x in fc["features"]] == ["innen", "aussen", "innen", "aussen"]
     assert not parts[1].intersects(sq(13.004, 52.0, 199)) and not parts[1].intersects(parts[3].buffer(-1e-7))
     assert np.isnan(rerank._matrix([{}], ["e_d_vv"])[0, 0])
+
+
+def test_wms_bbox_axis_order_north_first():
+    """WMS 1.3.0 follows the EPSG axis order: EPSG:2180 (Poland) is northing/easting – swapped requests showed farmland far away"""
+    from pvmapper import sources
+    assert sources._north_first("EPSG:2180") and sources._north_first("EPSG:4326") and sources._north_first("EPSG:3035")
+    assert not sources._north_first("EPSG:25832") and not sources._north_first("EPSG:3857") and not sources._north_first("EPSG:2154")
+    seen = {}
+    s = sources.Source(id="t", name="t", type="wms", url="http://x", layers="L", crs="EPSG:2180", native_resolution_m=0.25)
+    s._get = lambda url, params: seen.update(params) or (_ for _ in ()).throw(RuntimeError("stop"))
+    try:
+        s._wms_request(350000, 500000, 350100, 500100, 10, 10)
+    except RuntimeError:
+        pass
+    assert seen["BBOX"] == "500000,350000,500100,350100"

@@ -404,7 +404,17 @@ def run(job, cfg: dict):
         return cands[0] if cands else None
 
     if step in ("dates", "all") and reg.get("cc") == "PL":
-        rows = [r for r in _candidates(con, region) if "luftbild_quelle" not in (r[3] or {})]
+        rows = [r for r in _candidates(con, region) if p.get("redo") or "luftbild_quelle" not in (r[3] or {})]
+        if p.get("redo"):                       # e.g. after the EPSG:2180 axis-order fix (02.12.2026): month and chip anew
+            for r in rows:
+                f = os.path.join(d, "chips", r[0] + ".jpg")
+                for x in (f, f[:-4] + ".mask.png", f[:-4] + ".png", f[:-4] + ".npz"):
+                    if os.path.exists(x):
+                        os.remove(x)
+            con.execute("UPDATE freiflaeche SET quellen = quellen - 'luftbild_monat' - 'luftbild_quelle' - 'feinpruefung' "
+                        "WHERE id = ANY(%s)", [[r[0] for r in rows]])
+            rows = [(a, b, c, {k: v for k, v in (q or {}).items() if k not in ("luftbild_monat", "luftbild_quelle")})
+                    for a, b, c, q in rows]
         rows = rows[: int(p["max"])] if p.get("max") else rows
         job.total, job.done = len(rows), 0
         job.log(f"Aufnahmemonat des Luftbilds für {len(rows)} Kandidaten (GUGiK, Zeitachse; 25-cm-Ebene als Ergänzung) …")

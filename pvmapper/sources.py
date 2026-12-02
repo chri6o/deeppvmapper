@@ -44,6 +44,23 @@ def _session(user_agent: str) -> requests.Session:
     return s
 
 
+_AXIS: dict[str, bool] = {}
+
+
+def _north_first(crs: str) -> bool:
+    """True where the CRS's first axis points north (EPSG:4326, EPSG:2180, EPSG:3035 …). Only EPSG:4326 was handled until
+    02.12.2026: every GUGiK request in EPSG:2180 asked for a place with easting and northing swapped – far away in Poland,
+    farmland instead of the plant (all PL orthophoto checks of 30.11.–02.12. were invalid)."""
+    k = crs.upper()
+    if k not in _AXIS:
+        try:
+            from pyproj import CRS
+            _AXIS[k] = CRS(k).axis_info[0].direction.lower() in ("north", "south")
+        except Exception:                                            # noqa: BLE001
+            _AXIS[k] = k == "EPSG:4326"
+    return _AXIS[k]
+
+
 def blank_fraction(img: np.ndarray) -> float:
     """Share of pixels that look like 'no data' (pure white, pure black)."""
     if img.size == 0:
@@ -147,7 +164,7 @@ class Source:
         }
         if self.version.startswith("1.3"):
             params["CRS"] = self.crs
-            if self.crs.upper() == "EPSG:4326":      # lat/lon axis order in 1.3.0
+            if _north_first(self.crs):               # 1.3.0 follows the EPSG axis order: lat/lon, northing/easting
                 params["BBOX"] = f"{miny},{minx},{maxy},{maxx}"
             else:
                 params["BBOX"] = f"{minx},{miny},{maxx},{maxy}"
