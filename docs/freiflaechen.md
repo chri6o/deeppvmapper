@@ -260,3 +260,15 @@ flowchart TD
 ```
 
 Ausnahme: Ein GRW-Treffer, auf dessen neuerem Luftbild keine PV zu sehen ist, geht auf „prüfen“.
+
+## Nachprüf-Score in der Empfehlung, Flanken (Entscheidung Christoph, 02.12.2026)
+
+- **Score in der Empfehlung:** Nach den Luftbild- und Rückschau-Regeln entscheidet der Score des Nachprüf-Modells (mit
+  Sentinel-1) mit: ein offener Fall („prüfen“) mit Score ≥ 0,95 wird bestätigt, sofern Sentinel-2 nicht „kein Bau“ zeigt; ein
+  offener Fall mit Score ≤ 0,10 und Luftbild ohne PV wird verworfen; ein „verwerfen“ gegen einen Score ≥ 0,95 geht zurück auf
+  „prüfen“. Schwellen: `ground_fine_score_hi` / `ground_fine_score_lo`; vor dem Einsatz an den Handprüfungen kontrollieren.
+- **Prüfdialog:** zeigt den Score und den Radarkontrast (VV/VH zur Umgebung, Flanke); Modulfelder liegen in VV rund 3 dB unter
+  ihrer Umgebung.
+- **Flanken:** neuer Testschritt `edges` (`e2`, `e1`): schmaler Streifen innen gegen schmalen Streifen außen (je 20 m) für
+  Sentinel-2 und Sentinel-1, dazu die Schärfe (Anteil des Ringkontrasts, der schon am Zaun auftritt). Übernahme in das Modell
+  (`train` mit `edges: true`) nur, wenn PL-Handprüfungen und DE-Testteil besser werden.
