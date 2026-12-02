@@ -1206,3 +1206,23 @@ def test_fine_decide_satellite_route():
     assert fine.decide("2025-06", 0.02, 0.5, None, "keine_aenderung", "2026-09-01", None, 0.50)["empfehlung"] == "verwerfen"
     # a photo inside the scan window without PV still rejects
     assert fine.decide("2026-08", 0.02, 0.5, None, None, "2026-09-01", None, 0.97)["empfehlung"] == "verwerfen"
+
+
+def test_fine_blind_sample(con):
+    from pvmapper.ground import fine
+    rows = []
+    for i in range(6):
+        g = "PV auf dem Luftbild 2025-06" if i < 4 else "Satellit: Bau 2026-02 nach dem Luftbild 2025-06, Nachprüf-Modell 0.97"
+        rows.append(_row(f"ff-pl-s2-t{i}", herkunft="suche", geom_zaun=sq(17 + i * 0.01, 52, 100),
+                         quellen={"feinpruefung": {"empfehlung": "bestaetigen", "grund": g}}))
+    store.upsert(con, rows)
+    rep = fine.make_sample(con, "t", "TEST-probe", 3, 5, "1")
+    assert rep == {"name": "TEST-probe", "luftbild": 3, "satellit": 2}
+    nrs = sorted(r[0] for r in con.execute("SELECT (quellen->'stichprobe'->>'nr')::int FROM freiflaeche WHERE quellen ? 'stichprobe'"))
+    assert nrs == [1, 2, 3, 4, 5]
+    fid = con.execute("SELECT id FROM freiflaeche WHERE quellen->'stichprobe'->>'weg' = 'satellit' LIMIT 1").fetchone()[0]
+    con.execute("UPDATE freiflaeche SET pruefstatus = 'verworfen', verwurf_grund = 'manuell:acker' WHERE id = %s", [fid])
+    res = fine.sample_result(con, "TEST-probe")
+    assert res["satellit"] == {"richtig": 0, "falsch": 1, "offen": 1} and res["luftbild"]["offen"] == 3
+    assert fine.make_sample(con, "t", "TEST-probe", 1, 0, "2")["luftbild"] == 1          # a new draw replaces the old one
+    assert con.execute("SELECT count(*) FROM freiflaeche WHERE quellen ? 'stichprobe'").fetchone()[0] == 1

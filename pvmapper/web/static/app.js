@@ -98,14 +98,17 @@ function groundPopup(p) {
     `${p.kwp_min != null ? `<br><b>Leistung (Schätzung): ${fmt(p.kwp_min / 1000, 1)}–${fmt(p.kwp_max / 1000, 1)} MWp</b> DC · AC ${fmt(p.ac_kw_min / 1000, 1)}–${fmt(p.ac_kw_max / 1000, 1)} MW<br><span class="muted">Methode: ${esc(G_METHOD[p.methode] || p.methode)}${p.ertrag_kwh_kwp ? ` · Ertrag ${fmt(p.ertrag_kwh_kwp)} kWh/kWp (PVGIS, fest)` : ""}</span>` : ""}` +
     `${q.osm_leistung_kwp ? "<br>Leistung laut OSM: " + fmt(q.osm_leistung_kwp / 1000, 1) + " MWp (nur Gegencheck)" : ""}` +
     `${q.tzsam_kwp_schaetzung ? "<br>TZ-SAM-Schätzung: " + fmt(q.tzsam_kwp_schaetzung / 1000, 1) + " MW" : ""}` +
-    `${months ? "<br>als PV erkannt (Sentinel-2): " + months : ""}${wc ? "<br>WorldCover 2021: " + wc : ""}` +
+    `${months && !S.gBlind ? "<br>als PV erkannt (Sentinel-2): " + months : ""}${wc ? "<br>WorldCover 2021: " + wc : ""}` +
     `${p.mastr ? `<div class="gmastr"><b>MaStR:</b> ${p.mastr.n} Freiflächeneinheit${p.mastr.n > 1 ? "en" : ""}, ${fmt(p.mastr.kw / 1000, 1)} MWp, ` +
       `in Betrieb ${esc((p.mastr.von || "").slice(0, 7))}${p.mastr.bis && p.mastr.bis !== p.mastr.von ? "–" + esc(p.mastr.bis.slice(0, 7)) : ""}, ` +
       `${p.mastr.abstand_m ? fmt(p.mastr.abstand_m) + " m entfernt" : "in der Fläche"}` +
       `${(p.mastr.bis || "") >= "2024" ? `<br><span class="warn">Anlage ist neuer als manches Luftbild: fehlen die Module im Bild, „Kein Luftbild“ (L) statt „keine PV“.</span>` : ""}</div>` : ""}` +
     `${osmLinks ? "<br>OSM: " + osmLinks : ""}${(q.tzsam || []).length ? "<br>TZ-SAM: " + esc(q.tzsam.join(", ")) + " (CC BY-NC)" : ""}` +
     `${q.grw ? "<br>Global Renewables Watch: Bau " + esc(q.grw.jahr) + "-Q" + esc(q.grw.quartal ?? "?") : ""}` +
-    (q.osm_name ? `<br><span class="muted">${esc(p.id)}</span>` : "") + groundFineHtml(p) + groundReviewHtml(p);
+    (q.osm_name ? `<br><span class="muted">${esc(p.id)}</span>` : "") +
+    // blind sample: no recommendation, score or radar – the hand check decides on the imagery alone
+    (S.gBlind ? `<div class="muted">Stichprobe ${esc(q.stichprobe?.name || "")}, Nr. ${esc(q.stichprobe?.nr ?? "")} – blind: Hintergrund „Satellit“ oder „Sentinel-2“ nutzen, wo das Luftbild älter ist</div>` : groundFineHtml(p)) +
+    groundReviewHtml(p);
 }
 const G_METHOD = { modulflaeche: "Modulfläche × Wirkungsgrad nach Baujahr", zaunflaeche: "Zaunfläche × Leistungsdichte nach Typ und Baujahr",
   zaunflaeche_kalibriert: "Zaunfläche × Leistungsdichte (mit MaStR kalibriert)", s2_polygon: "Sentinel-2-Fläche × Leistungsdichte (grob)" };
@@ -204,8 +207,10 @@ document.addEventListener("keydown", (e) => {
 async function loadGround(fit, keepView) {
   const region = $("#g-region").value, h = $("#g-filter").value, st0 = $("#g-status").value;
   const qs = new URLSearchParams({ region });
+  S.gBlind = st0.startsWith("stichprobe:");
   if (h) qs.set("herkunft", h);
-  if (st0) qs.set("pruefstatus", st0.split(":")[0]);
+  if (S.gBlind) qs.set("stichprobe", st0.slice(11));
+  else if (st0) qs.set("pruefstatus", st0.split(":")[0]);
   if (st0 === "kandidat") qs.set("wartet", "ohne");
   else if (st0 === "kandidat:luftbild") qs.set("wartet", "luftbild");
   if ($("#g-register")?.value) qs.set("register", $("#g-register").value);
@@ -222,8 +227,9 @@ async function loadGround(fit, keepView) {
   const sc = (p) => p.quellen?.nachpruefung?.wert ?? -1;
   const EMP = { bestaetigen: 0, pruefen: 1, verwerfen: 2 };          // orthophoto check (fine.py): its recommendation first
   const em = (p) => EMP[p.quellen?.feinpruefung?.empfehlung] ?? 1.5;
-  const cand = fc.features.slice().sort((a, b) => em(a.properties) - em(b.properties) || sc(b.properties) - sc(a.properties)
-    || b.properties.flaeche_zaun_m2 - a.properties.flaeche_zaun_m2);
+  const nr = (p) => p.quellen?.stichprobe?.nr ?? 1e9;
+  const cand = fc.features.slice().sort(S.gBlind ? (a, b) => nr(a.properties) - nr(b.properties)
+    : (a, b) => em(a.properties) - em(b.properties) || sc(b.properties) - sc(a.properties) || b.properties.flaeche_zaun_m2 - a.properties.flaeche_zaun_m2);
   const sum = (k) => cand.reduce((a, f) => a + (f.properties[k] || 0), 0);
   if (cand.some((f) => f.properties.kwp_min != null))
     $("#g-stats").insertAdjacentHTML("beforeend", `<div><b>${fmt(sum("kwp_min") / 1000)}–${fmt(sum("kwp_max") / 1000)}</b> MWp<br><span class="muted">Auswahl, geschätzt</span></div>`);
@@ -232,7 +238,7 @@ async function loadGround(fit, keepView) {
     `<table class="tbl"><tr><th>Fläche</th><th>Herkunft</th><th>Stand</th><th title="Luftbild-Prüfung: Empfehlung">LB</th><th title="Nachprüf-Modell: Wahrscheinlichkeit PV (0–100)">Modell</th><th title="zuletzt als PV erkannt (Sentinel-2)">S2</th><th title="geschätzte DC-Leistung (Mitte der Spanne)">MWp</th><th>Name / Boden 2021</th></tr>` +
     cand.slice(0, 300).map((f) => { const p = f.properties, q = p.quellen || {}, wc = q.worldcover_2021 || {};
       return `<tr class="click${p.id === S.gLast ? " sel" : ""}" data-id="${esc(p.id)}"><td>${fmt(p.flaeche_zaun_m2 / 1e4, 1)} ha</td><td>${esc(G_TXT[p.herkunft] || "")}</td>` +
-        `<td>${esc(G_STATUS[p.pruefstatus] || p.pruefstatus)}</td><td>${G_EMP_ICON[p.quellen?.feinpruefung?.empfehlung] || ""}</td><td>${sc(p) < 0 ? "–" : `<b style="color:${sc(p) >= (p.quellen.nachpruefung.schwelle ?? 0.8) ? "var(--ok)" : sc(p) < 0.1 ? "var(--bad)" : "inherit"}">${Math.round(sc(p) * 100)}</b>`}</td><td>${s2(p)}</td><td>${p.kwp_min == null ? "–" : fmt((p.kwp_min + p.kwp_max) / 2000, 1)}</td><td>${esc(q.osm_name || Object.keys(wc).join(", "))}</td></tr>`; }).join("") + "</table>"
+        `<td>${esc(G_STATUS[p.pruefstatus] || p.pruefstatus)}</td><td>${S.gBlind ? "#" + nr(p) : G_EMP_ICON[p.quellen?.feinpruefung?.empfehlung] || ""}</td><td>${S.gBlind ? "·" : sc(p) < 0 ? "–" : `<b style="color:${sc(p) >= (p.quellen.nachpruefung.schwelle ?? 0.8) ? "var(--ok)" : sc(p) < 0.1 ? "var(--bad)" : "inherit"}">${Math.round(sc(p) * 100)}</b>`}</td><td>${S.gBlind ? "·" : s2(p)}</td><td>${p.kwp_min == null ? "–" : fmt((p.kwp_min + p.kwp_max) / 2000, 1)}</td><td>${esc(q.osm_name || Object.keys(wc).join(", "))}</td></tr>`; }).join("") + "</table>"
     : `<p class="hint">Keine Flächen in dieser Auswahl.</p>`;
   $$("#g-list tr.click").forEach((tr) => tr.onclick = () => {
     const l = groundLayer.getLayers().find((x) => x.feature.properties.id === tr.dataset.id);

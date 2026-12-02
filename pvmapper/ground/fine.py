@@ -24,6 +24,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import hashlib
 import os
 import pickle
 import random
@@ -310,6 +311,36 @@ def load(cfg: dict, name: str, dev):
 
 # -- 4. decision -------------------------------------------------------------------------------------------------------
 
+def make_sample(con, region: str, name: str, n_photo: int, n_sat: int, seed: str) -> dict:
+    """mark a random, mixed sample of the confirmed search finds – n_photo confirmed on the orthophoto, n_sat by satellite –
+    as quellen.stichprobe = {name, nr, weg}; the review list shows it blind (no recommendation, no score)"""
+    con.execute("UPDATE freiflaeche SET quellen = quellen - 'stichprobe' WHERE region = %s AND quellen->'stichprobe'->>'name' = %s",
+                [region, name])
+    pick = {}
+    for weg, n, like in (("luftbild", n_photo, "PV auf dem Luftbild%"), ("satellit", n_sat, "Satellit%")):
+        pick[weg] = [r[0] for r in con.execute("""
+          SELECT id FROM freiflaeche WHERE region = %s AND herkunft = 'suche' AND pruefstatus = 'kandidat'
+            AND quellen->'feinpruefung'->>'empfehlung' = 'bestaetigen' AND quellen->'feinpruefung'->>'grund' LIKE %s
+          ORDER BY md5(id || %s) LIMIT %s""", [region, like, seed, n]).fetchall()]
+    allp = [(i, w) for w, ids in pick.items() for i in ids]
+    allp.sort(key=lambda x: hashlib.md5((x[0] + seed + "mix").encode()).hexdigest())
+    for nr, (fid, weg) in enumerate(allp, 1):
+        con.execute("UPDATE freiflaeche SET quellen = quellen || jsonb_build_object('stichprobe', jsonb_build_object("
+                    "'name', %s::text, 'nr', %s::int, 'weg', %s::text)) WHERE id = %s", [name, nr, weg, fid])
+    return {"name": name, "luftbild": len(pick["luftbild"]), "satellit": len(pick["satellit"])}
+
+
+def sample_result(con, name: str) -> dict:
+    """hand decisions in a sample by route: confirmed / rejected / open"""
+    rows = con.execute("""SELECT quellen->'stichprobe'->>'weg', pruefstatus, count(*) FROM freiflaeche
+                          WHERE quellen->'stichprobe'->>'name' = %s GROUP BY 1, 2""", [name]).fetchall()
+    out: dict = {}
+    for weg, st, n in rows:
+        k = "richtig" if st in ("manuell_geprueft", "gegenprobe_bestaetigt") else "falsch" if st == "verworfen" else "offen"
+        out.setdefault(weg, {"richtig": 0, "falsch": 0, "offen": 0})[k] += n
+    return out
+
+
 def _months_before(ym: str, n: int) -> str:
     y, m = int(ym[:4]), int(ym[5:7]) - n
     while m < 1:
@@ -495,6 +526,11 @@ def run(job, cfg: dict):
                 n_ok += sid is not None
                 job.step()
         job.log(f"{n_ok} Ausschnitte gespeichert, {len(todo) - n_ok} ohne Bild")
+    if step == "stichprobe":                    # blind sample of confirmed finds for a hand check (Christoph 02.12.2026)
+        rep = make_sample(con, region, p.get("name") or f"bestaetigt-{dt.date.today():%Y-%m}",
+                          int(p.get("n_luftbild", 25)), int(p.get("n_satellit", 20)), str(p.get("seed", "1")))
+        job.log(f"Stichprobe {rep['name']}: {rep['luftbild']} per Luftbild, {rep['satellit']} per Satellit bestätigt, gemischt")
+        return
     if step in ("train", "all"):
         items = [(fid, lab, sp) for fid, reg2, lab, sp in training_rows(con)]
         train(cfg, items, name, int(p.get("epochs", 8)), job.log)
