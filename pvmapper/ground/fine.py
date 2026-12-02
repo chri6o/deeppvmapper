@@ -449,6 +449,13 @@ def run(job, cfg: dict):
         if p.get("with_training", True):
             want |= {fid for fid, reg2, lab, sp in training_rows(con) if reg2 in (p.get("training_regions") or
                                                                                     ["de-brandenburg", "de-sachsen-anhalt", region])}
+        if p.get("redo_prefix"):               # cut again, e.g. all PL chips after the EPSG:2180 axis fix (02.12.2026)
+            for w in sorted(want):
+                if w.startswith(p["redo_prefix"]):
+                    f = os.path.join(d, "chips", w + ".jpg")
+                    for x in (f, f[:-4] + ".mask.png"):
+                        if os.path.exists(x):
+                            os.remove(x)
         todo = [w for w in sorted(want) if not os.path.exists(os.path.join(d, "chips", w + ".jpg"))]
         todo = todo[: int(p["max"])] if p.get("max") else todo
         geo_rows = dict(con.execute("SELECT id, ST_AsBinary(geom_zaun) FROM freiflaeche WHERE id = ANY(%s)", [todo]).fetchall())
