@@ -504,7 +504,13 @@ def run(job, cfg: dict):
     ref = sum(1 for r in rows if r["quellen"].get("osm_leistung_kwp"))
     job.counters.update({**{k: v for k, v in {**c1, **c2}.items() if isinstance(v, int)}, "test": test, "mit_leistung": ref})
     job.log(f"Fertig: {len(rows)} Flächen, davon {test} Testmenge (räumlich), {ref} mit Leistungsangabe in OSM (nur Gegencheck).")
-    from . import capacity, history
+    from . import capacity, history, osm_link
+    ln = osm_link.link(con, key)                  # search finds mapped in OSM since (decision Christoph 02.12.2026)
+    job.log(f"OSM-Abgleich der Suchfunde: {ln['suchfunde_in_osm']} inzwischen in OSM kartiert")
+    job.counters.update(ln)
+    if con.execute("SELECT to_regclass('public.ground_grw')").fetchone()[0] is not None:
+        from . import grw
+        grw.annotate(con, key)                    # the upsert replaced quellen of the baseline rows
     history.apply(con, key)                       # build dates from the Sentinel-2 history survive re-imports
     capacity.apply(con, key, cfg, job.log)
     job.step()

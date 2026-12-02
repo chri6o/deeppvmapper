@@ -354,6 +354,7 @@ def test_cpu_lane_and_monthly_tick(tmp_path, monkeypatch):
     assert tick(dt.datetime(2026, 11, 6, 14)) is None                    # daytime
     j = tick(dt.datetime(2026, 11, 6, 2))
     assert j.kind == "ground_scan" and j.params["month"] == "2026-10"
+    assert [x.kind for x in started] == ["ground_inventory", "ground_scan"]      # OSM refreshed before the search
     assert tick(dt.datetime(2026, 11, 7, 2)) is None                     # once per month
     assert tick(dt.datetime(2027, 2, 6, 2)) is None                      # January window skipped
     assert "ground_scan" in webapp.CPU_KINDS
@@ -1247,3 +1248,30 @@ def test_web_ground_chip_outline(tmp_path, monkeypatch):
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
     assert c.get("/api/ground/chip/ff-pl-s2-TEST-2.jpg").status_code == 404
     assert c.get("/api/ground/chip/..%2Fx.jpg").status_code in (400, 404)
+
+
+
+def test_osm_link_and_labels(con, tmp_path):
+    """a search find mapped in OSM later: confirmed, counted once (with the find), start_date as build month; OSM plants as PL labels"""
+    from pvmapper.ground import fine, history, osm_link, rerank
+    rerank.schema(con)
+    store.upsert(con, [_row("ff-pl-s2-202609-1", herkunft="suche", region="t", geom_zaun=sq(17.0, 52.0, 200), quellen={},
+                            kwp_min=1000, kwp_max=1200, first_seen="2026-09-01"),
+                       _row("ff-pl-osm-w9", region="t", geom_zaun=sq(17.0, 52.0, 190),
+                            quellen={"osm": ["w9"], "osm_name": "TEST Farma", "osm_start_date": "2025-11"}, kwp_min=900, kwp_max=1100),
+                       _row("ff-pl-osm-w10", region="t", geom_zaun=sq(17.2, 52.0, 200), quellen={"osm": ["w10"]})])
+    assert osm_link.link(con, "t") == {"suchfunde_in_osm": 1, "osm_mit_suchfund": 1}
+    q = con.execute("SELECT quellen FROM freiflaeche WHERE id = 'ff-pl-s2-202609-1'").fetchone()[0]
+    assert q["osm_spaeter"] == {"id": "ff-pl-osm-w9", "name": "TEST Farma", "start_date": "2025-11"}
+    z = history.zubau(con, region="t")
+    assert sum(e["n"] for e in z["reihe"]) == 1 and z["reihe"][0]["quartal"] == "2025-Q4"     # once, OSM start_date
+    d = fine.decide("2025-06", 0.02, 0.5, None, None, "2026-09-01", osm=q["osm_spaeter"])
+    assert d["empfehlung"] == "bestaetigen" and "OpenStreetMap" in d["grund"]
+    assert fine.decide("2026-08", 0.02, 0.5, None, None, "2026-09-01", osm=q["osm_spaeter"])["empfehlung"] == "pruefen"
+    # labels for a region without register: OSM plants are positives
+    cfg = {"ground_dir": str(tmp_path), "ground_regions": {"t": {"cc": "PL", "name": "T"}}, "ground_scan_months": 3}
+    from shapely.geometry import MultiPolygon
+    for i, g in enumerate([sq(17.2, 52.0, 200), sq(17.4, 52.0, 200)]):
+        con.execute("INSERT INTO ground_scan_poly (region, month, idx, geom, area_m2, split) VALUES ('t', '2026-09', %s, "
+                    "ST_Multi(ST_SetSRID(ST_GeomFromWKB(decode(%s,'hex')),4326)), 40000, 'train')", [i, MultiPolygon([g]).wkb_hex])
+    assert rerank.labels(con, cfg, "t", "2026-09") == {"osm:1": 1, "ohne:": 1}

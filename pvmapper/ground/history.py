@@ -249,12 +249,14 @@ def zubau(con, region: str | None = None, cc: str | None = None, group: str = "n
         w.append("f.land = %s"); a.append(cc)
     if only_confirmed:
         w.append("f.pruefstatus IN ('manuell_geprueft','gegenprobe_bestaetigt')")
-    from . import history_s1
+    from . import history_s1, osm_link
     history_s1.schema(con)
-    # build month: Sentinel-2, else radar (Sentinel-1), else the month the search first saw it
+    # an OSM plant the search found first is counted once, with the find (osm_link)
+    w.append("NOT (f.herkunft = 'bestand_osm' AND f.quellen ? 'suchfund')")
+    # build month: Sentinel-2, else radar (Sentinel-1), else OSM start_date, else the month the search first saw it
     rows = con.execute(f"""
-      SELECT coalesce(h.bau_monat, r.bau_monat, f.first_seen), coalesce(h.vor, r.vor), f.baujahr_schaetzung, f.typ, f.kwp_min, f.kwp_max,
-             f.ac_kw_min, f.ac_kw_max
+      SELECT coalesce(h.bau_monat, r.bau_monat, {osm_link.START_MONTH_SQL}, f.first_seen), coalesce(h.vor, r.vor), f.baujahr_schaetzung,
+             f.typ, f.kwp_min, f.kwp_max, f.ac_kw_min, f.ac_kw_max
       FROM freiflaeche f LEFT JOIN ground_history h ON h.fid = f.id LEFT JOIN ground_history_s1 r ON r.fid = f.id
       WHERE {' AND '.join(w)}""", a).fetchall()
     series: dict[tuple, dict] = {}

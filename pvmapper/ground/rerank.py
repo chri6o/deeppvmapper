@@ -496,12 +496,19 @@ def labels(con, cfg: dict, region: str, month: str) -> dict:
                             AND ST_DWithin(p.geom::geography, r.geom::geography, %s))
             AND NOT EXISTS (SELECT 1 FROM freiflaeche f WHERE f.herkunft <> 'suche' AND f.pruefstatus <> 'verworfen'
                             AND f.geom_zaun && p.geom AND ST_Intersects(f.geom_zaun, p.geom))""", [region, month, UNIT_NEAR_M])
-    elif con.execute("SELECT to_regclass('public.ground_grw')").fetchone()[0] is not None:
-        # no register (Poland): Global Renewables Watch plants built before the window are positives; no negatives from it
-        # (it ends in 2024Q2 and misses new plants). Test on the PL hand reviews, 30.11.2026: AUC 0.76 → 0.84.
+    else:
+        # no register (Poland): plants mapped in OpenStreetMap are positives (decision Christoph 02.12.2026; the extract is
+        # newer than the scan window, a mapped plant existed then) …
+        con.execute("""
+          UPDATE ground_scan_poly p SET label = 1, label_src = 'osm' WHERE region = %s AND month = %s AND EXISTS (
+            SELECT 1 FROM freiflaeche f WHERE f.region = p.region AND f.herkunft = 'bestand_osm' AND f.pruefstatus <> 'verworfen'
+              AND f.geom_zaun && p.geom AND ST_Area(ST_Intersection(f.geom_zaun, p.geom)) > 0.3 * ST_Area(p.geom))""", [region, month])
+    if reg.get("register") != "mastr" and con.execute("SELECT to_regclass('public.ground_grw')").fetchone()[0] is not None:
+        # … and Global Renewables Watch plants built before the window; no negatives from either (GRW ends in 2024Q2, OSM
+        # misses many). Test on the PL hand reviews, 30.11.2026: AUC 0.76 → 0.84 with GRW.
         cond, args = grw.label_sql(start)
-        con.execute(f"UPDATE ground_scan_poly p SET label = 1, label_src = 'grw' WHERE region = %s AND month = %s AND {cond}",
-                    [region, month, *args])
+        con.execute(f"UPDATE ground_scan_poly p SET label = 1, label_src = 'grw' WHERE region = %s AND month = %s AND {cond} "
+                    f"AND label IS NULL", [region, month, *args])
     # hand reviews count everywhere and win over the register
     con.execute("""
       UPDATE ground_scan_poly p SET label = CASE WHEN f.pruefstatus = 'verworfen' THEN 0 ELSE 1 END, label_src = 'review'

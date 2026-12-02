@@ -356,10 +356,16 @@ SCORE_HI, SCORE_LO = 2.0, -1.0
 
 def decide(photo: str | None, p_pv: float | None, thr: float, built: str | None, s2_status: str | None, first_seen: str | None,
            grw: dict | None = None, score: float | None = None, hi: float = SCORE_HI, lo: float = SCORE_LO,
-           sat_hi: float = 0.95) -> dict:
+           sat_hi: float = 0.95, osm: dict | None = None) -> dict:
     """rules on the photo and the history (_decide), then the second-check score (incl. Sentinel-1; Christoph 02.12.2026):
     an open case with a sure score is confirmed, an open case with a low score and a photo without PV rejected, and a
     rejection against a sure score goes back to the hand check"""
+    if osm and osm.get("id"):                 # mapped in OpenStreetMap since the search found it (osm_link)
+        when = (osm.get("start_date") or "")[:7]
+        lbl = f"in OpenStreetMap kartiert{' (' + osm['name'] + ')' if osm.get('name') else ''}{', Inbetriebnahme ' + when if when else ''}"
+        if photo and p_pv is not None and p_pv < thr and when and photo > when:
+            return {"empfehlung": "pruefen", "grund": f"{lbl}, aber keine PV auf dem Luftbild {photo}"}
+        return {"empfehlung": "bestaetigen", "grund": lbl}
     d = _decide(photo, p_pv, thr, built, s2_status, first_seen, grw)
     if score is None:
         return d
@@ -555,7 +561,7 @@ def run(job, cfg: dict):
                          first_seen.isoformat() if first_seen else None, (q or {}).get("grw"), nach.get("wert"),
                          float(p.get("score_hi", cfg.get("ground_fine_score_hi", SCORE_HI))),
                          float(p.get("score_lo", cfg.get("ground_fine_score_lo", SCORE_LO))),
-                         float(p.get("sat_hi", cfg.get("ground_fine_sat_hi", 0.95))))
+                         float(p.get("sat_hi", cfg.get("ground_fine_sat_hi", 0.95))), (q or {}).get("osm_spaeter"))
             dec.update({"modell": name, "pv_luftbild": round(ps[fid], 3) if fid in ps else None,
                         "luftbild_monat": (q or {}).get("luftbild_monat"), "s2": st, "gebaut": built})
             con.execute("UPDATE freiflaeche SET quellen = quellen || jsonb_build_object('feinpruefung', %s::jsonb) WHERE id = %s",

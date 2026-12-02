@@ -179,6 +179,9 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
         if state.get("ground_scan") == key or coarse.skipped(month, c) or mgr.current_cpu is not None:
             return None
         state["ground_scan"] = key
+        # refresh OpenStreetMap first (same CPU lane, runs before the search): plants mapped since confirm search finds
+        if c.get("ground_osm_refresh", True):
+            mgr.submit(Job(c["jobs_dir"], "ground_inventory", {"region": c.get("ground_pilot"), "auto": True}))
         job = Job(c["jobs_dir"], "ground_scan", {"region": c.get("ground_pilot"), "month": month, "auto": True})
         mgr.submit(job)
         return job

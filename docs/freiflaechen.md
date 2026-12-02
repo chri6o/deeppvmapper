@@ -298,3 +298,14 @@ per Luftbild bestätigten Anlagen findet sie bei 90 keinen Bau.
   Ring in dB, Baumonat am Abfall um mindestens 1,5 dB; Tabelle `ground_history_s1`. Fehlt der Sentinel-2-Baumonat, gilt der
   Radar-Baumonat (Empfehlung und Zubau je Quartal).
 - **MaStR-Test Brandenburg:** zusätzlich ohne Luftbild auswerten (nur Satellit), Genauigkeit der Radar-Rückschau gegen MaStR.
+
+## OpenStreetMap laufend (Entscheidung Christoph, 02.12.2026)
+
+- **Monatlich neu:** Der Monatstakt lädt vor der Suche den aktuellen OSM-Auszug (Geofabrik) neu (`ground_inventory`,
+  abschaltbar mit `ground_osm_refresh: false`). Danach werden GRW-Vermerke neu gesetzt (der Import ersetzt `quellen`).
+- **Bestätigung:** Ein Suchfund, den inzwischen eine OSM-Anlage überlappt (> 30 % der kleineren Fläche), bekommt
+  `quellen.osm_spaeter` und die Empfehlung „bestätigen – in OpenStreetMap kartiert“ (zeigt ein Luftbild nach dem
+  OSM-Inbetriebnahmedatum keine PV: „prüfen“). Die OSM-Zeile verweist mit `quellen.suchfund` auf den Fund; im Zubau zählt die
+  Anlage einmal.
+- **Baumonat:** `start_date` aus OSM (mindestens Jahr-Monat) gilt, wo Sentinel-2- und Radar-Rückschau keinen Baumonat haben.
+- **Labels Polen:** OSM-Anlagen sind positive Labels des Nachprüf-Modells (neben GRW und Handprüfungen).

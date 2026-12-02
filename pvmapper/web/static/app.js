@@ -105,6 +105,7 @@ function groundPopup(p) {
       `${(p.mastr.bis || "") >= "2024" ? `<br><span class="warn">Anlage ist neuer als manches Luftbild: fehlen die Module im Bild, „Kein Luftbild“ (L) statt „keine PV“.</span>` : ""}</div>` : ""}` +
     `${osmLinks ? "<br>OSM: " + osmLinks : ""}${(q.tzsam || []).length ? "<br>TZ-SAM: " + esc(q.tzsam.join(", ")) + " (CC BY-NC)" : ""}` +
     `${q.grw ? "<br>Global Renewables Watch: Bau " + esc(q.grw.jahr) + "-Q" + esc(q.grw.quartal ?? "?") : ""}` +
+    `${q.osm_spaeter ? `<br>Inzwischen in OpenStreetMap kartiert: <a href="https://www.openstreetmap.org/${esc(q.osm_spaeter.id.replace(/^ff-[a-z]+-osm-/, "").replace(/^r/, "relation/").replace(/^w/, "way/"))}" target="_blank" rel="noopener">${esc(q.osm_spaeter.name || q.osm_spaeter.id)}</a>${q.osm_spaeter.start_date ? ", Inbetriebnahme " + esc(q.osm_spaeter.start_date) : ""}` : ""}` +
     (q.osm_name ? `<br><span class="muted">${esc(p.id)}</span>` : "") +
     // blind sample: no recommendation, score or radar – the hand check decides on the imagery alone
     groundChipHtml(p) +
