@@ -391,7 +391,7 @@ def run(job, cfg: dict):
     p = job.params
     step = p.get("step", "all")
     region = p.get("region") or cfg.get("ground_pilot")
-    name = p.get("model") or "luftbild-freiflaeche"
+    name = p.get("model") or cfg.get("ground_fine_model") or "luftbild-freiflaeche-2026-12"   # PL test AUC 0.99 after the axis fix
     con = store.connect(cfg)
     store.migrate(con)
     cat = sources.Catalog()

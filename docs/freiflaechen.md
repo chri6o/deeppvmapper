@@ -274,3 +274,14 @@ Ausnahme: Ein GRW-Treffer, auf dessen neuerem Luftbild keine PV zu sehen ist, ge
 - **Flanken:** neuer Testschritt `edges` (`e2`, `e1`): schmaler Streifen innen gegen schmalen Streifen außen (je 20 m) für
   Sentinel-2 und Sentinel-1, dazu die Schärfe (Anteil des Ringkontrasts, der schon am Zaun auftritt). Übernahme in das Modell
   (`train` mit `edges: true`) nur, wenn PL-Handprüfungen und DE-Testteil besser werden.
+
+## Achsenfehler EPSG:2180 und neues Luftbild-Modell (02.12.2026)
+
+Bis 02.12. fragte PV-Mapper WMS 1.3.0 in EPSG:2180 (GUGiK) mit vertauschtem Rechts- und Hochwert ab: alle polnischen
+Luftbild-Ausschnitte und Aufnahmemonate zeigten einen Ort weit entfernt (meist Acker). Folge: Luftbild-Modell in Polen
+scheinbar unbrauchbar (AUC 0,62), „hochaufgelöste Ebene auf dem Land leer“. Behoben in `sources._north_first` (EPSG-
+Achsenreihenfolge über pyproj); keine Gebäudeprüfung in Polen war betroffen.
+
+Neu geschnitten und neu trainiert (`luftbild-freiflaeche-2026-12`, Training wie bisher nur DE): Test Polen AUC 0,992, PV
+erkannt 58/60, keine PV erkannt 45/45. Empfehlungen Wielkopolskie danach: bestätigen 451, prüfen 276, verwerfen 780; von den
+20 von Hand bestätigten Anlagen 14 „bestätigen“, 6 „prüfen“ (alle nach dem Luftbild gebaut), keine „verwerfen“.
