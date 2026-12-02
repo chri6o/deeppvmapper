@@ -216,3 +216,15 @@ Probe (räumlicher Testteil; 176 von Hand geprüfte polnische Suchflächen):
 | nur deutsche Labels, mit S1 | 0,967 | 0,84 |
 | deutsche Labels + GRW Polen, ohne S1 | 0,953 | 0,85 |
 | deutsche Labels + GRW Polen, mit S1 | 0,965 | 0,88 |
+
+## Zubau je Quartal: Test gegen das MaStR (Entscheidung Christoph, 02.12.2026)
+
+Ziel: Zubau in MW je Quartal und Land mit ±10 % Fehler. Erster Stand (02.12.): in Brandenburg und Sachsen-Anhalt hatten nur 5
+Flächen eine Sentinel-2-Rückschau; ohne Baudatum fällt der ganze Bestand ins Scanjahr, ein Vergleich ist so nicht möglich.
+
+- **Umfang:** zuerst nur Brandenburg (~1.050 nicht verworfene Flächen, geschätzt ~4.700 openEO-Credits), Sachsen-Anhalt später.
+- **Zählweise:** Bestand und offene Suchfunde, jeweils gewichtet mit der Wahrscheinlichkeit des Nachprüf-Modells – wie später
+  in Polen.
+- **Vergleich:** MaStR brutto (DC), Inbetriebnahme je Quartal 2020–2025, Einheiten ab 500 kW.
+- **Auswertung:** Abweichung je Quartal und Jahr, Anteil der MW mit falschem Quartal, Korrekturfaktoren (Trefferquote,
+  Fehlalarme, Leistung je Fläche) für Polen.
