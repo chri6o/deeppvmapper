@@ -1181,3 +1181,28 @@ def test_wms_bbox_axis_order_north_first():
     except RuntimeError:
         pass
     assert seen["BBOX"] == "500000,350000,500100,350100"
+
+
+def test_history_s1_change_point_and_series():
+    from pvmapper.ground import history_s1 as h1
+    ms = [f"{y}-{m:02d}" for y in range(2019, 2024) for m in range(1, 13)]
+    ser = {m: ((0.2 if m < "2021-05" else -3.2), -0.5) for m in ms}
+    cp = h1.change_point(ser)
+    assert cp["status"] == "gebaut" and cp["bau"] == "2021-05" and cp["sprung"] < -3
+    assert h1.change_point({m: (0.1, 0.0) for m in ms})["status"] == "keine_aenderung"
+    assert h1.change_point({m: (-3.0, -1.0) for m in ms})["status"] == "vor"
+    assert h1.change_point({m: (0.0, 0.0) for m in ms[:6]})["status"] == "zu_wenig_daten"
+    s = h1.series({"2020-01": [0.05, 0.01]}, {"2020-01": [0.1, 0.02]})
+    assert abs(s["2020-01"][0] + 3.01) < 0.02
+
+
+def test_fine_decide_satellite_route():
+    from pvmapper.ground import fine
+    # built after the newest orthophoto, sure score → confirmed by satellite
+    d = fine.decide("2025-06", 0.02, 0.5, "2026-02", "gebaut", "2026-09-01", None, 0.97)
+    assert d["empfehlung"] == "bestaetigen" and d["grund"].startswith("Satellit")
+    # no build month, old photo without PV and S2 'no change', but a sure score → hand check instead of rejection
+    assert fine.decide("2025-06", 0.02, 0.5, None, "keine_aenderung", "2026-09-01", None, 0.97)["empfehlung"] == "pruefen"
+    assert fine.decide("2025-06", 0.02, 0.5, None, "keine_aenderung", "2026-09-01", None, 0.50)["empfehlung"] == "verwerfen"
+    # a photo inside the scan window without PV still rejects
+    assert fine.decide("2026-08", 0.02, 0.5, None, None, "2026-09-01", None, 0.97)["empfehlung"] == "verwerfen"

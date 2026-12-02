@@ -285,3 +285,16 @@ Achsenreihenfolge über pyproj); keine Gebäudeprüfung in Polen war betroffen.
 Neu geschnitten und neu trainiert (`luftbild-freiflaeche-2026-12`, Training wie bisher nur DE): Test Polen AUC 0,992, PV
 erkannt 58/60, keine PV erkannt 45/45. Empfehlungen Wielkopolskie danach: bestätigen 451, prüfen 276, verwerfen 780; von den
 20 von Hand bestätigten Anlagen 14 „bestätigen“, 6 „prüfen“ (alle nach dem Luftbild gebaut), keine „verwerfen“.
+
+## Neubauten ohne aktuelles Luftbild (Entscheidung Christoph, 02.12.2026)
+
+Befund Wielkopolskie: Das Nachprüf-Modell (mit Sentinel-1) gibt 18 der 20 von Hand bestätigten, nach dem Luftbild gebauten
+Anlagen einen Score ≥ 0,95, aber nur 2 der 42 verworfenen Funde. Die Sentinel-2-Rückschau datiert 13 der 20; bei den 420
+per Luftbild bestätigten Anlagen findet sie bei 90 keinen Bau.
+
+- **Satelliten-Bestätigung:** Score ≥ 0,95 und Sentinel-2-Baumonat nach dem Luftbild → „bestätigen (Satellit)“. Ein „verwerfen“
+  ohne Luftbild aus dem Suchfenster wird bei Score ≥ 0,95 zu „prüfen“ (`ground_fine_sat_hi`).
+- **Radar-Rückschau:** `ground_history` mit `sensor: "s1"` (history_s1.py) – Sentinel-1 VV/VH seit 2015, Kontrast Fläche minus
+  Ring in dB, Baumonat am Abfall um mindestens 1,5 dB; Tabelle `ground_history_s1`. Fehlt der Sentinel-2-Baumonat, gilt der
+  Radar-Baumonat (Empfehlung und Zubau je Quartal).
+- **MaStR-Test Brandenburg:** zusätzlich ohne Luftbild auswerten (nur Satellit), Genauigkeit der Radar-Rückschau gegen MaStR.

@@ -249,9 +249,14 @@ def zubau(con, region: str | None = None, cc: str | None = None, group: str = "n
         w.append("f.land = %s"); a.append(cc)
     if only_confirmed:
         w.append("f.pruefstatus IN ('manuell_geprueft','gegenprobe_bestaetigt')")
+    from . import history_s1
+    history_s1.schema(con)
+    # build month: Sentinel-2, else radar (Sentinel-1), else the month the search first saw it
     rows = con.execute(f"""
-      SELECT coalesce(h.bau_monat, f.first_seen), h.vor, f.baujahr_schaetzung, f.typ, f.kwp_min, f.kwp_max, f.ac_kw_min, f.ac_kw_max
-      FROM freiflaeche f LEFT JOIN ground_history h ON h.fid = f.id WHERE {' AND '.join(w)}""", a).fetchall()
+      SELECT coalesce(h.bau_monat, r.bau_monat, f.first_seen), coalesce(h.vor, r.vor), f.baujahr_schaetzung, f.typ, f.kwp_min, f.kwp_max,
+             f.ac_kw_min, f.ac_kw_max
+      FROM freiflaeche f LEFT JOIN ground_history h ON h.fid = f.id LEFT JOIN ground_history_s1 r ON r.fid = f.id
+      WHERE {' AND '.join(w)}""", a).fetchall()
     series: dict[tuple, dict] = {}
     rest = {"vor_2015": 0, "nur_jahr": 0, "ohne_datum": 0}
     for when, vor, bj, typ, k0, k1, a0, a1 in rows:
@@ -299,41 +304,10 @@ def spatial_groups(fences: list, cell_km: float = 10, max_n: int = 60) -> list[l
 
 # -- job ---------------------------------------------------------------------------------------------------------------
 
-def run(job, cfg: dict):
-    """job kind 'ground_history': params region, chunk (fences per openEO job), max_fences (test), start"""
-    from . import capacity, coarse
-    key = job.params.get("region") or cfg.get("ground_pilot")
-    con = store.connect(cfg)
-    store.migrate(con)
-    schema(con)
-    rows = con.execute("SELECT id, ST_AsBinary(geom_zaun) FROM freiflaeche WHERE region = %s AND pruefstatus <> 'verworfen' "
-                       "ORDER BY id", [key]).fetchall()
-    fences = [(fid, wkb.loads(bytes(g))) for fid, g in rows]
-    if job.params.get("ids"):                                       # a subset, e.g. the candidates of the orthophoto check
-        want = set(job.params["ids"])
-        fences = [f for f in fences if f[0] in want]
-    if job.params.get("only_missing"):                              # skip fences that already have a history
-        have = {r[0] for r in con.execute("SELECT fid FROM ground_history").fetchall()}
-        fences = [f for f in fences if f[0] not in have]
-    if job.params.get("herkunft"):
-        keep = {r[0] for r in con.execute("SELECT id FROM freiflaeche WHERE region = %s AND herkunft = %s", [key, job.params["herkunft"]]).fetchall()}
-        fences = [f for f in fences if f[0] in keep]
-    if job.params.get("max_fences"):
-        fences = fences[: int(job.params["max_fences"])]
-    chunk = int(job.params.get("chunk") or cfg.get("ground_history_chunk", 60))
-    start = job.params.get("start") or S2_START
-    end = dt.date.today().replace(day=1).isoformat()
-    extent = job.params.get("extent") or cfg.get("ground_history_extent", "geojson")
-    if extent == "geojson":                       # the box does not matter: groups by count, nearby fences together
-        groups = spatial_groups(fences, float(cfg.get("ground_history_cell_km", 1000)), chunk)
-    else:
-        groups = spatial_groups(fences, float(cfg.get("ground_history_cell_km", 10)), chunk)
-    from . import inventory
-    d = os.path.join(inventory.workdir(cfg, key), "history")
-    os.makedirs(d, exist_ok=True)
-    job.total, job.done = len(groups), 0
-    job.log(f"Baudatum aus Sentinel-2 ({start} bis {end}): {len(fences)} Flächen in {len(groups)} openEO-Aufträgen")
-    conn = coarse.connect(cfg, job.log)
+def run_groups(job, cfg: dict, conn, groups: list, d: str, make, title: str) -> dict[int, str]:
+    """run one openEO job per group of fences (two at a time), resumable via <d>/state.json; → {group index: result JSON}.
+    `make(fc)` builds the process graph for a feature collection (fence and ring per fence)."""
+    from . import coarse
     sp = os.path.join(d, "state.json")
     state = json.load(open(sp)) if os.path.exists(sp) else {}
     if state.get("groups") != [[f for f, _ in g] for g in groups]:
@@ -369,8 +343,7 @@ def run(job, cfg: dict):
                 continue
             from .rerank import geometries as _clean_geoms              # simplified, valid, non-overlapping (413/topology)
             fc = _clean_geoms(groups[i])
-            bj = coarse.retry(lambda: build(conn, fc, start, end, extent).create_job(title=f"pvmapper Baudatum {key} {i}", out_format="JSON"),
-                              job, "Auftrag anlegen")
+            bj = coarse.retry(lambda: make(fc).create_job(title=f"{title} {i}", out_format="JSON"), job, "Auftrag anlegen")
             coarse.retry(bj.start, job, "Auftrag starten")
             pending[i], t0[i] = bj, time.time()
             state.setdefault("pending", {})[str(i)] = bj.job_id
@@ -406,6 +379,51 @@ def run(job, cfg: dict):
                 state["pending"].pop(str(i), None)
                 save_state()
                 job.step(fehler=1)
+    return results
+
+
+def run(job, cfg: dict):
+    """job kind 'ground_history': params region, chunk (fences per openEO job), max_fences (test), start"""
+    from . import capacity, coarse
+    key = job.params.get("region") or cfg.get("ground_pilot")
+    con = store.connect(cfg)
+    store.migrate(con)
+    schema(con)
+    rows = con.execute("SELECT id, ST_AsBinary(geom_zaun) FROM freiflaeche WHERE region = %s AND pruefstatus <> 'verworfen' "
+                       "ORDER BY id", [key]).fetchall()
+    fences = [(fid, wkb.loads(bytes(g))) for fid, g in rows]
+    if job.params.get("ids"):                                       # a subset, e.g. the candidates of the orthophoto check
+        want = set(job.params["ids"])
+        fences = [f for f in fences if f[0] in want]
+    s1 = job.params.get("sensor") == "s1"                           # radar retrospective (history_s1.py)
+    if job.params.get("only_missing") and not s1:                   # skip fences that already have a history
+        have = {r[0] for r in con.execute("SELECT fid FROM ground_history").fetchall()}
+        fences = [f for f in fences if f[0] not in have]
+    if job.params.get("herkunft"):
+        keep = {r[0] for r in con.execute("SELECT id FROM freiflaeche WHERE region = %s AND herkunft = %s", [key, job.params["herkunft"]]).fetchall()}
+        fences = [f for f in fences if f[0] in keep]
+    if job.params.get("max_fences"):
+        fences = fences[: int(job.params["max_fences"])]
+    if s1:
+        from . import history_s1, inventory
+        d = os.path.join(inventory.workdir(cfg, key), "history")
+        os.makedirs(d, exist_ok=True)
+        return history_s1.run(job, cfg, fences, key, d)
+    chunk = int(job.params.get("chunk") or cfg.get("ground_history_chunk", 60))
+    start = job.params.get("start") or S2_START
+    end = dt.date.today().replace(day=1).isoformat()
+    extent = job.params.get("extent") or cfg.get("ground_history_extent", "geojson")
+    if extent == "geojson":                       # the box does not matter: groups by count, nearby fences together
+        groups = spatial_groups(fences, float(cfg.get("ground_history_cell_km", 1000)), chunk)
+    else:
+        groups = spatial_groups(fences, float(cfg.get("ground_history_cell_km", 10)), chunk)
+    from . import inventory
+    d = os.path.join(inventory.workdir(cfg, key), "history")
+    os.makedirs(d, exist_ok=True)
+    job.total, job.done = len(groups), 0
+    job.log(f"Baudatum aus Sentinel-2 ({start} bis {end}): {len(fences)} Flächen in {len(groups)} openEO-Aufträgen")
+    conn = coarse.connect(cfg, job.log)
+    results = run_groups(job, cfg, conn, groups, d, lambda fc: build(conn, fc, start, end, extent), f"pvmapper Baudatum {key}")
     n = {"gebaut": 0, "vor": 0, "keine_aenderung": 0, "unklar": 0, "zu_wenig_daten": 0}
     for i, text in results.items():
         g = groups[i]
