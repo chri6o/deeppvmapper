@@ -314,3 +314,10 @@ per Luftbild bestätigten Anlagen findet sie bei 90 keinen Bau.
 Verwerfungen stammen aus der Prüfung mit älterem Kartenhintergrund, vor dem Ausschnitt im Dialog); per Satellit bestätigt nur
 5 von 19 PV. Die Satelliten-Bestätigung ist deshalb abgeschaltet (`ground_fine_sat_confirm`, Voreinstellung 2); die
 Herabstufung „verwerfen“ → „prüfen“ bei Score ≥ 0,95 bleibt.
+
+## openEO-Budget (03.12.2026)
+
+Die 10.000 freien Credits für Dezember waren nach drei Tagen verbraucht (Sentinel-2-Rückschauen, ~5 Credits je Fläche, plus
+wiederholte Teile nach Serverfehlern). Seitdem prüft jeder openEO-Auftrag vorher das Monatsbudget (`ground_openeo_budget`,
+Voreinstellung 8.000) gegen eine Schätzung und bucht die Kosten fertiger und fehlgeschlagener Aufträge
+(`<ground_dir>/openeo_credits.json`); ist das Budget erreicht, endet der Auftrag sauber und lässt sich im Folgemonat fortsetzen.

@@ -263,6 +263,8 @@ def run_tiles(conn, todo: list[dict], start: str, end: str, d: str, cfg: dict, j
         job.check_cancel()
         while queue and len(running) < par:
             t = queue.pop(0)
+            from . import budget
+            budget.guard(job, cfg, float(t.get("km2") or 0) * CREDITS_PER_KM2)
             bj = retry(lambda: build(conn, t["bbox"], start, end, wc).create_job(title=f"pvmapper {t['id']} {start}..{end}",
                                                                                   out_format="GTiff"), job, "Auftrag anlegen")
             retry(bj.start, job, "Auftrag starten")
@@ -278,11 +280,8 @@ def run_tiles(conn, todo: list[dict], start: str, end: str, d: str, cfg: dict, j
                 assets = retry(lambda: bj.get_results().get_assets(), job, f"Ergebnis {tid}")
                 tif = next((a for a in assets if a.name.endswith((".tif", ".tiff"))), assets[0])
                 retry(lambda: tif.download(os.path.join(d, tid + ".tif")), job, f"Download {tid}")
-                try:
-                    md = bj.describe()
-                    state.setdefault("credits", {})[tid] = (md.get("costs") or md.get("usage", {}).get("credits"))
-                except Exception:                                    # noqa: BLE001
-                    pass
+                from . import budget
+                state.setdefault("credits", {})[tid] = budget.book(cfg, bj)
                 running.pop(tid)
                 state["running"].pop(tid, None)
                 if tid in state.get("started", {}):
@@ -295,6 +294,8 @@ def run_tiles(conn, todo: list[dict], start: str, end: str, d: str, cfg: dict, j
                     msg = "; ".join(str(x.get("message"))[:200] for x in bj.logs(level="error")[:2])
                 except Exception:                                    # noqa: BLE001
                     msg = ""
+                from . import budget
+                budget.book(cfg, bj)
                 job.log(f"Kachel {tid}: openEO-Auftrag {st} {msg}")
                 running.pop(tid)
                 state["running"].pop(tid, None)

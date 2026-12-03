@@ -35,7 +35,7 @@ from shapely import wkb
 from shapely.geometry import MultiPolygon, shape
 
 from .. import geo
-from . import coarse, grw, history, inventory, store
+from . import budget, coarse, grw, history, inventory, store
 
 FEATURES_SHAPE = ["log_ha", "rect", "compact", "elong", "holes", "orient", "bld_share"]
 WC_KEYS = ["acker", "gras", "baum", "strauch", "bebaut", "kahl", "wasser", "feucht"]
@@ -393,6 +393,7 @@ def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 80, sensor: st
                 continue
             fc = edge_geometries(g) if sensor in ("e1", "e2") else geometries(g)
             make = build_s1 if sensor in ("s1", "e1") else build
+            budget.guard(job, cfg, float(cfg.get("ground_openeo_est_per_poly", 1.5)) * len(g))
             bj = coarse.retry(lambda: make(conn, fc, start, end).create_job(
                 title=f"pvmapper Nachprüfung {sensor} {region} {key(g)}", out_format="JSON"), job, "Auftrag anlegen")
             coarse.retry(bj.start, job, "Auftrag starten")
@@ -403,6 +404,7 @@ def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 80, sensor: st
             st = coarse.retry(bj.status, job, f"Status {k}")
             if st in ("error", "canceled"):
                 pending.pop(k)
+                budget.book(cfg, bj)
                 try:
                     msg = "; ".join(str(x.get("message", ""))[:160] for x in bj.logs(level="error")[:2])
                 except Exception:                                    # noqa: BLE001
@@ -419,6 +421,7 @@ def s2(con, cfg: dict, region: str, month: str, job, chunk: int = 80, sensor: st
                 assets = coarse.retry(lambda: bj.get_results().get_assets(), job, f"Ergebnis {k}")
                 a = next((x for x in assets if x.name.endswith(".json")), assets[0])
                 coarse.retry(lambda: a.download(f), job, f"Download {k}")
+                budget.book(cfg, bj)
                 _store_group(con, region, month, g, f, win, sensor)
                 pending.pop(k)
                 done += 1

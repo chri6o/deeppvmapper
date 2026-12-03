@@ -1276,3 +1276,19 @@ def test_osm_link_and_labels(con, tmp_path):
         con.execute("INSERT INTO ground_scan_poly (region, month, idx, geom, area_m2, split) VALUES ('t', '2026-09', %s, "
                     "ST_Multi(ST_SetSRID(ST_GeomFromWKB(decode(%s,'hex')),4326)), 40000, 'train')", [i, MultiPolygon([g]).wkb_hex])
     assert rerank.labels(con, cfg, "t", "2026-09") == {"osm:1": 1, "ohne:": 1}
+
+
+def test_openeo_budget(tmp_path):
+    from pvmapper.ground import budget
+    cfg = {"ground_dir": str(tmp_path), "ground_openeo_budget": 100}
+    budget.add(cfg, 60)
+    budget.add(cfg, None)
+    assert budget.used(cfg) == 60
+    budget.guard(None, cfg, 30)
+    with pytest.raises(budget.BudgetExceeded):
+        budget.guard(None, cfg, 50)
+
+    class BJ:
+        def describe(self):
+            return {"costs": 25}
+    assert budget.book(cfg, BJ()) == 25 and budget.used(cfg) == 85

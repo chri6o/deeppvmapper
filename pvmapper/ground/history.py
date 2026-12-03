@@ -309,7 +309,7 @@ def spatial_groups(fences: list, cell_km: float = 10, max_n: int = 60) -> list[l
 def run_groups(job, cfg: dict, conn, groups: list, d: str, make, title: str) -> dict[int, str]:
     """run one openEO job per group of fences (two at a time), resumable via <d>/state.json; → {group index: result JSON}.
     `make(fc)` builds the process graph for a feature collection (fence and ring per fence)."""
-    from . import coarse
+    from . import budget, coarse
     sp = os.path.join(d, "state.json")
     state = json.load(open(sp)) if os.path.exists(sp) else {}
     if state.get("groups") != [[f for f, _ in g] for g in groups]:
@@ -345,6 +345,7 @@ def run_groups(job, cfg: dict, conn, groups: list, d: str, make, title: str) -> 
                 continue
             from .rerank import geometries as _clean_geoms              # simplified, valid, non-overlapping (413/topology)
             fc = _clean_geoms(groups[i])
+            budget.guard(job, cfg, float(cfg.get("ground_openeo_est_per_fence", 6)) * len(groups[i]))
             bj = coarse.retry(lambda: make(fc).create_job(title=f"{title} {i}", out_format="JSON"), job, "Auftrag anlegen")
             coarse.retry(bj.start, job, "Auftrag starten")
             pending[i], t0[i] = bj, time.time()
@@ -362,11 +363,8 @@ def run_groups(job, cfg: dict, conn, groups: list, d: str, make, title: str) -> 
                 if not p.endswith(".json"):
                     os.replace(p, os.path.join(d, f"teil{i}.json"))
                 results[i] = open(os.path.join(d, f"teil{i}.json")).read()
-                try:
-                    md = bj.describe()
-                    job.log(f"Teil {i + 1}/{len(groups)} fertig nach {(time.time() - t0[i]) / 60:.1f} min, Credits {md.get('costs')}")
-                except Exception:                                    # noqa: BLE001
-                    pass
+                cr = budget.book(cfg, bj)
+                job.log(f"Teil {i + 1}/{len(groups)} fertig nach {(time.time() - t0[i]) / 60:.1f} min, Credits {cr}")
                 pending.pop(i)
                 state["pending"].pop(str(i), None)
                 save_state()
@@ -376,7 +374,9 @@ def run_groups(job, cfg: dict, conn, groups: list, d: str, make, title: str) -> 
                     msg = "; ".join(str(x.get("message", ""))[:200] for x in bj.logs(level="error")[:2])
                 except Exception:                                    # noqa: BLE001
                     msg = ""
-                job.log(f"Teil {i + 1}: openEO-Auftrag {st} nach {(time.time() - t0[i]) / 60:.0f} min ({len(groups[i])} Flächen). {msg}")
+                cr = budget.book(cfg, bj)                            # failed jobs cost credits too
+                job.log(f"Teil {i + 1}: openEO-Auftrag {st} nach {(time.time() - t0[i]) / 60:.0f} min ({len(groups[i])} Flächen), "
+                        f"Credits {cr}. {msg}")
                 pending.pop(i)
                 state["pending"].pop(str(i), None)
                 save_state()
