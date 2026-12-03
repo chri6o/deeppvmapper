@@ -1200,8 +1200,9 @@ def test_history_s1_change_point_and_series():
 def test_fine_decide_satellite_route():
     from pvmapper.ground import fine
     # built after the newest orthophoto, sure score → confirmed by satellite
-    d = fine.decide("2025-06", 0.02, 0.5, "2026-02", "gebaut", "2026-09-01", None, 0.97)
+    d = fine.decide("2025-06", 0.02, 0.5, "2026-02", "gebaut", "2026-09-01", None, 0.97, sat_confirm=0.95)
     assert d["empfehlung"] == "bestaetigen" and d["grund"].startswith("Satellit")
+    assert fine.decide("2025-06", 0.02, 0.5, "2026-02", "gebaut", "2026-09-01", None, 0.97)["empfehlung"] != "bestaetigen"  # off
     # no build month, old photo without PV and S2 'no change', but a sure score → hand check instead of rejection
     assert fine.decide("2025-06", 0.02, 0.5, None, "keine_aenderung", "2026-09-01", None, 0.97)["empfehlung"] == "pruefen"
     assert fine.decide("2025-06", 0.02, 0.5, None, "keine_aenderung", "2026-09-01", None, 0.50)["empfehlung"] == "verwerfen"

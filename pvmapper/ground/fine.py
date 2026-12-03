@@ -356,7 +356,7 @@ SCORE_HI, SCORE_LO = 2.0, -1.0
 
 def decide(photo: str | None, p_pv: float | None, thr: float, built: str | None, s2_status: str | None, first_seen: str | None,
            grw: dict | None = None, score: float | None = None, hi: float = SCORE_HI, lo: float = SCORE_LO,
-           sat_hi: float = 0.95, osm: dict | None = None) -> dict:
+           sat_hi: float = 0.95, osm: dict | None = None, sat_confirm: float = 2.0) -> dict:
     """rules on the photo and the history (_decide), then the second-check score (incl. Sentinel-1; Christoph 02.12.2026):
     an open case with a sure score is confirmed, an open case with a low score and a photo without PV rejected, and a
     rejection against a sure score goes back to the hand check"""
@@ -371,7 +371,8 @@ def decide(photo: str | None, p_pv: float | None, thr: float, built: str | None,
         return d
     # satellite route for plants built after the newest orthophoto (decision Christoph 02.12.2026): PL hand reviews 18 of 20
     # new plants ≥ 0.95, 2 of 42 rejected finds
-    if score >= sat_hi and d["empfehlung"] != "bestaetigen" and s2_status == "gebaut" and built and (not photo or built > photo):
+    # off by default since the blind sample (03.12.2026: only 5 of 19 satellite-confirmed finds were PV); sat_hi < 1 turns it on
+    if score >= sat_confirm and d["empfehlung"] != "bestaetigen" and s2_status == "gebaut" and built and (not photo or built > photo):
         return {"empfehlung": "bestaetigen", "grund": f"Satellit: Bau {built} nach dem Luftbild {photo or '–'}, Nachprüf-Modell {score:.2f}"}
     recent = bool(photo and first_seen) and photo >= _months_before(first_seen[:7], 3)
     if score >= sat_hi and d["empfehlung"] == "verwerfen" and not recent and not (p_pv is not None and photo and built and built <= photo):
@@ -561,7 +562,8 @@ def run(job, cfg: dict):
                          first_seen.isoformat() if first_seen else None, (q or {}).get("grw"), nach.get("wert"),
                          float(p.get("score_hi", cfg.get("ground_fine_score_hi", SCORE_HI))),
                          float(p.get("score_lo", cfg.get("ground_fine_score_lo", SCORE_LO))),
-                         float(p.get("sat_hi", cfg.get("ground_fine_sat_hi", 0.95))), (q or {}).get("osm_spaeter"))
+                         float(p.get("sat_hi", cfg.get("ground_fine_sat_hi", 0.95))), (q or {}).get("osm_spaeter"),
+                         float(p.get("sat_confirm", cfg.get("ground_fine_sat_confirm", 2.0))))
             dec.update({"modell": name, "pv_luftbild": round(ps[fid], 3) if fid in ps else None,
                         "luftbild_monat": (q or {}).get("luftbild_monat"), "s2": st, "gebaut": built})
             con.execute("UPDATE freiflaeche SET quellen = quellen || jsonb_build_object('feinpruefung', %s::jsonb) WHERE id = %s",

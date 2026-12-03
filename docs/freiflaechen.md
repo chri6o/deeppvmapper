@@ -309,3 +309,8 @@ per Luftbild bestätigten Anlagen findet sie bei 90 keinen Bau.
   Anlage einmal.
 - **Baumonat:** `start_date` aus OSM (mindestens Jahr-Monat) gilt, wo Sentinel-2- und Radar-Rückschau keinen Baumonat haben.
 - **Labels Polen:** OSM-Anlagen sind positive Labels des Nachprüf-Modells (neben GRW und Handprüfungen).
+
+**Nachtrag 03.12.2026 (blinde Stichprobe, 45 Funde):** per Luftbild bestätigt 15 von 24 entschiedenen PV (die meisten
+Verwerfungen stammen aus der Prüfung mit älterem Kartenhintergrund, vor dem Ausschnitt im Dialog); per Satellit bestätigt nur
+5 von 19 PV. Die Satelliten-Bestätigung ist deshalb abgeschaltet (`ground_fine_sat_confirm`, Voreinstellung 2); die
+Herabstufung „verwerfen“ → „prüfen“ bei Score ≥ 0,95 bleibt.
