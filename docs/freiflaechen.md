@@ -330,7 +330,20 @@ Voreinstellung 8.000) gegen eine Schätzung und bucht die Kosten fertiger und fe
 - **Sentinel-2-Rückschau lokal** (`ground_history_engine: lokal`, `pvmapper/ground/history_local.py`): je Gruppe (20-km-Zelle)
   die drei klarsten Szenen je Monat, 10-m-Bänder aus der 20-m-Übersicht, Monatsmedian, Mittel über Fläche und Ring – dasselbe
   JSON wie openEO, Auswertung unverändert. Damit läuft der MaStR-Test Brandenburg ohne Credits.
-- Radar-Rückschau (Sentinel-1) und Flanken bleiben bei openEO und laufen wieder ab Januar (Credits).
+- **Eigenes Grobsuch-Modell mit Radar** (Entscheidung Christoph, 04.12.2026: Sentinel-1 als fester Teil der Suche, nicht nur
+  der Nachprüfung; „gleich eigenes Modell“): `pvmapper/ground/coarse_model.py`, Radar aus `local_s1.py` (Microsoft Planetary
+  Computer, `sentinel-1-rtc`, Gamma0 VV/VH, 2017 bis heute, kostenlos, anonymes Zugangs-Token).
+  - Merkmale je Pixel: Eurac-Eingabe (10 Bänder, Median), NDVI, Kontrast NIR/SWIR zur Umgebung (300 m); Radar: VV/VH
+    Median und zeitliche Streuung (dB), Kontrast zur Umgebung, VV−VH.
+  - Kennzeichnungen: PV = OSM/TZ-SAM-Bestand, bestätigte Funde, GRW-Anlagen vor dem Fenster; nicht PV = von Hand
+    verworfene Funde (dreifach gewichtet), Ring 60–300 m um jede Anlage, Zufallspixel. 60 m um Anlagen werden ignoriert.
+  - Ein Viertel der Zeilen ohne Sentinel-2 (nur Radar), damit das Modell auch im Winter und unter Wolken arbeitet.
+  - Training: Wielkopolskie, Sachsen-Anhalt, Sachsen, Thüringen, Mecklenburg-Vorpommern (je 12 Kacheln mit der meisten
+    PV-Fläche und 4 zufällige). **Brandenburg bleibt draußen** und dient der Auswertung: alle Kacheln, eigenes Modell,
+    eigenes Modell nur mit Radar und Eurac nebeneinander (gefundene Anlagen ≥ 0,5 ha, Fehlfunde ohne Anlage in der Nähe).
+  - Auftragstyp `ground_coarse_model`, Schritte `features`, `train`, `eval`. In der Grobsuche schaltet
+    `ground_scan_model: <Modelldatei>` das eigene Modell ein; Standard bleibt `eurac`, bis die Auswertung den Gewinn zeigt.
+- Die Radar-Rückschau und die Flanken laufen danach ebenfalls lokal über `local_s1.py` (noch nicht umgesetzt).
 - Korrektur zum Probelauf: Die Earth-Search-COGs sind schon harmonisiert, obwohl ihre Metadaten noch den Offset −1000
   nennen (Blau im Sommer um 500, nicht 1500). Das Modell bekommt die harmonisierten Werte wie auf CDSE; der Offset wird nur
   abgezogen, wenn der Blau-Kanal einer Szene zeigt, dass er noch in den Daten steckt. Mit falschem Offset meldete eine Kachel

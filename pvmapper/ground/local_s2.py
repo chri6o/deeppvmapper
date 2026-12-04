@@ -30,7 +30,7 @@ MODEL_URL = ("https://github.com/clausmichele/openEO_photovoltaic/raw/main/model
              "random_forest_median_depth_15.onnx")
 WORLDCOVER = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_{}_Map.tif"
 GDAL_ENV = dict(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", AWS_NO_SIGN_REQUEST="YES", GDAL_HTTP_MULTIRANGE="YES",
-                GDAL_HTTP_MERGE_CONSECUTIVE_RANGES="YES", CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif", GDAL_HTTP_MAX_RETRY="4",
+                GDAL_HTTP_MERGE_CONSECUTIVE_RANGES="YES", CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.tiff", GDAL_HTTP_MAX_RETRY="4",
                 GDAL_HTTP_RETRY_DELAY="2")
 
 
@@ -233,11 +233,9 @@ def worldcover(g: dict, bbox: list) -> np.ndarray | None:
 
 # -- one tile ----------------------------------------------------------------------------------------------------------
 
-def scan_tile(bbox: list, start: str, end: str, out: str, cfg: dict, log=print, cancel=None) -> dict:
-    """the Eurac coarse search for one tile → GeoTIFF `out` (band 1 PV, band 2 WorldCover); returns timings and counts"""
-    import rasterio
+def s2_median(g: dict, bbox: list, start: str, end: str, cfg: dict, cancel=None) -> tuple[np.ndarray, dict]:
+    """the Eurac input: per pixel the temporal median (weekly means, gaps filled) of the 10 bands, NaN without data"""
     T, t0 = {}, time.time()
-    g = grid(bbox)
     g20 = coarser(g, 2)
     H, W = g["height"], g["width"]
     items = search(bbox, start, end, float(cfg.get("ground_local_max_cloud", 85)))
@@ -291,11 +289,30 @@ def scan_tile(bbox: list, start: str, end: str, out: str, cfg: dict, log=print, 
             wk = np.where(cnt > 0, acc[:, b] / np.maximum(cnt, 1), np.nan)
             med[b] = np.nanmedian(interp_nan(wk), axis=0) if len(weeks) else np.nan
     T["median"] = round(time.time() - t0, 1)
+    return med, {"szenen": len(items), "szenen_genutzt": len(use), "offset_abgezogen": shifted, "sekunden": T}
 
-    t0 = time.time()                                    # 4. classifier and clean-up
-    lab = predict(med, model_path(cfg), int(cfg.get("ground_local_onnx_threads", 0)))
-    pv = opening(lab).astype(np.float32)
-    valid = ~np.isnan(med[0])
+
+def eurac(med: np.ndarray, cfg: dict) -> np.ndarray:
+    """Eurac random forest and 3×3 opening → 0/1"""
+    return opening(predict(med, model_path(cfg), int(cfg.get("ground_local_onnx_threads", 0))))
+
+
+def scan_tile(bbox: list, start: str, end: str, out: str, cfg: dict, log=print, cancel=None) -> dict:
+    """the coarse search for one tile → GeoTIFF `out` (band 1 PV, band 2 WorldCover); returns timings and counts.
+    `ground_scan_model`: 'eurac' (default) or the file name of an own model (coarse_model.py, with Sentinel-1)."""
+    import rasterio
+    g = grid(bbox)
+    med, info = s2_median(g, bbox, start, end, cfg, cancel)
+    T = info["sekunden"]
+    t0 = time.time()                                    # classifier and clean-up
+    model = cfg.get("ground_scan_model") or "eurac"
+    if model == "eurac":
+        pv = eurac(med, cfg).astype(np.float32)
+    else:
+        from . import coarse_model
+        pv, extra = coarse_model.scan(g, bbox, start, end, med, model, cfg, cancel)
+        info.update(extra)
+    valid = ~np.isnan(med[0]) if model == "eurac" else np.isfinite(pv)
     T["modell"] = round(time.time() - t0, 1)
 
     wc = worldcover(g, bbox) if cfg.get("ground_scan_worldcover", True) else None
@@ -309,8 +326,7 @@ def scan_tile(bbox: list, start: str, end: str, out: str, cfg: dict, log=print, 
         if wc is not None:
             o.write(wc, 2)
     os.replace(tmp, out)
-    return {"szenen": len(items), "szenen_genutzt": len(use), "offset_abgezogen": shifted, "pv_px": int(np.nansum(pv)), "gueltig": round(float(valid.mean()), 3),
-            "sekunden": T}
+    return dict(info, pv_px=int(np.nansum(pv)), gueltig=round(float(valid.mean()), 3), modell=model)
 
 
 def run_tiles(job, cfg: dict, todo: list[dict], start: str, end: str, d: str, state: dict, save_state):

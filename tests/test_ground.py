@@ -1408,3 +1408,53 @@ def test_history_local_group_series(monkeypatch):
     from pvmapper.ground import history as gh
     data = gh.parse_result(json.dumps(js), 2)
     assert data[0]["2020-06"] == [603.0] * 6
+
+
+# -- own coarse-search model with Sentinel-1 (ground/coarse_model.py) ---------------------------------------------------
+
+def test_coarse_model_labels_and_sample(con):
+    from pvmapper.ground import coarse_model as cm, grw
+    store.upsert(con, [_row("ff-pl-osm-w1", geom_zaun=sq(17.700, 52.400, 200)),
+                       _row("ff-pl-s-1", geom_zaun=sq(17.710, 52.400, 100), herkunft="suche", pruefstatus="verworfen",
+                            verwurf_grund="manuell:gewaechshaus", quellen={})])
+    grw.schema(con)
+    con.execute("INSERT INTO ground_grw (region, fid, version, geom, jahr, quartal) VALUES ('t', 1, 'v', ST_Multi(ST_GeomFromText(%s, 4326)), 2027, 1)",
+                [sq(17.705, 52.405, 100).wkt])                               # built after the window: not a label
+    bbox = [17.69, 52.39, 17.72, 52.41]
+    pos, neg = cm.label_geoms(con, bbox, "2026-07-01")
+    assert len(pos) == 1 and len(neg) == 1
+    g = local_s2.grid(bbox)
+    lab = cm.label_raster(con, g, bbox, "2026-07-01")
+    assert 300 < (lab == 1).sum() < 500 and (lab == 2).sum() > 50 and (lab == 3).sum() > (lab == 1).sum()
+    feat = np.random.default_rng(1).random((len(cm.FEATURES),) + lab.shape).astype(np.float32)
+    X, y, kind = cm.sample(feat, lab, np.random.default_rng(0), n_rand=500)
+    assert X.shape[1] == len(cm.FEATURES) and y.sum() == (lab == 1).sum() and (kind == 0).sum() == 500
+
+
+def test_coarse_model_train_compare_and_scan(tmp_path, monkeypatch):
+    from pvmapper.ground import coarse_model as cm
+    rng = np.random.default_rng(0)
+    n = 4000
+    X = rng.normal(size=(n, len(cm.FEATURES))).astype(np.float32)
+    y = (X[:, 6] + X[:, len(cm.S2_FEATURES)] > 1).astype(np.uint8)        # PV: NIR and VV together
+    m = cm.train(X, y, np.where(y == 1, 1, 0).astype(np.uint8), np.arange(n) % 40)
+    assert m["report"]["auc_val"] > 0.9 and m["report"]["auc_val_radar_only"] > 0.7 and 0.3 <= m["threshold"] <= 0.95
+    pv = np.zeros((50, 50), bool)
+    pv[5:15, 5:15] = True                                                 # finds the plant
+    pv[30:40, 30:40] = True                                               # and a false alarm
+    lab = np.zeros((50, 50), np.uint8)
+    lab[6:14, 6:14] = 1
+    lab[20:25, 20:35] = 1                                                 # a plant that is missed
+    r = cm.compare(pv, lab, np.ones_like(pv), min_px=20)
+    assert r["anlagen"] == 2 and r["gefunden"] == 1 and r["fehlfunde"] == 1 and r["fehlfunde_ha"] == 1.0
+    # scan: own model replaces Eurac inside local_s2.scan_tile
+    import joblib
+    monkeypatch.setattr(cm, "model_dir", lambda cfg: str(tmp_path))
+    joblib.dump(m, tmp_path / "grob-test.joblib")
+    g = local_s2.grid([17.70, 52.40, 17.72, 52.41])
+    f = np.zeros((len(cm.FEATURES), g["height"], g["width"]), np.float32)
+    f[6, 20:60, 30:90] = 3
+    f[len(cm.S2_FEATURES), 20:60, 30:90] = 3
+    monkeypatch.setattr(cm, "stack", lambda *a, **k: (f, f[:10], {"s1_szenen": 5}))
+    pv, info = cm.scan(g, None, "2026-07-01", "2026-10-01", f[:10], "grob-test.joblib", {})
+    assert info["s1_szenen"] == 5 and np.nansum(pv) > 1500 and np.nansum(pv[:15]) == 0

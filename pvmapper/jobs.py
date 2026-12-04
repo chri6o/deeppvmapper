@@ -159,6 +159,8 @@ def runner(kind: str):
         from .ground.fine import run
     elif kind == "ground_grw":
         from .ground.grw import run
+    elif kind == "ground_coarse_model":
+        from .ground.coarse_model import run
     elif kind == "history_eval":
         from .history_eval import run
     elif kind == "nir_eval":
