@@ -322,6 +322,22 @@ wiederholte Teile nach Serverfehlern). Seitdem prüft jeder openEO-Auftrag vorhe
 Voreinstellung 8.000) gegen eine Schätzung und bucht die Kosten fertiger und fehlgeschlagener Aufträge
 (`<ground_dir>/openeo_credits.json`); ist das Budget erreicht, endet der Auftrag sauber und lässt sich im Folgemonat fortsetzen.
 
+## Lokale Verarbeitung statt openEO (Entscheidung Christoph, 04.12.2026)
+
+- **Grobsuche lokal als Standard** (`ground_scan_engine: lokal`, `pvmapper/ground/local_s2.py`): der monatliche Lauf und
+  manuelle Läufe rechnen auf dem PC aus Earth-Search-COGs; `engine: openeo` bleibt als Parameter möglich. Die Ergebnis-Kacheln
+  haben das Format der openEO-Kacheln, die Weiterverarbeitung in `coarse.py` ist dieselbe.
+- **Sentinel-2-Rückschau lokal** (`ground_history_engine: lokal`, `pvmapper/ground/history_local.py`): je Gruppe (20-km-Zelle)
+  die drei klarsten Szenen je Monat, 10-m-Bänder aus der 20-m-Übersicht, Monatsmedian, Mittel über Fläche und Ring – dasselbe
+  JSON wie openEO, Auswertung unverändert. Damit läuft der MaStR-Test Brandenburg ohne Credits.
+- Radar-Rückschau (Sentinel-1) und Flanken bleiben bei openEO und laufen wieder ab Januar (Credits).
+- Korrektur zum Probelauf: Die Earth-Search-COGs sind schon harmonisiert, obwohl ihre Metadaten noch den Offset −1000
+  nennen (Blau im Sommer um 500, nicht 1500). Das Modell bekommt die harmonisierten Werte wie auf CDSE; der Offset wird nur
+  abgezogen, wenn der Blau-Kanal einer Szene zeigt, dass er noch in den Daten steckt. Mit falschem Offset meldete eine Kachel
+  ein Viertel aller Felder als PV.
+- Kontrolle: zwei Kacheln (E4700N3220, E4840N3280) im gültigen Bereich openEO 13 725 / lokal 13 400 Pixel, 87 von 118
+  openEO-Flächen auch lokal, je 1 Fläche ≥ 1 ha nur auf einer Seite. Vergleichswerkzeug: `tools/compare_scan.py`.
+
 ## Probelauf lokale Grobsuche (04.12.2026)
 
 Die openEO-Grobsuche (Eurac-UDP) ist in `tools/local_scan.py` nachgebaut: Sentinel-2-L2A-COGs von Earth Search (AWS, frei),
@@ -330,8 +346,8 @@ openEO-Kachel. Das Modell der UDP liegt bei VITO (artifactory.vgt.vito.be, derze
 dem Repo der Autoren (`clausmichele/openEO_photovoltaic`, `random_forest_median_depth_15.onnx`).
 
 - Kachel E4840N3280 (östlich Poznań), Fenster 07–09/2026, 77 Szenen (33UXU, 33UYU).
-- **Werte ohne Abzug des Offsets** (Rohwerte mit +1000): mit Harmonisierung (−1000) erkennt das Modell nichts. Das Modell wurde
-  so trainiert; die Umgebungsvariable `LS_RAW_DN=1` schaltet das ein und muss für Läufe gesetzt sein.
+- **Werte ohne Abzug des Offsets**: mit −1000 erkennt das Modell nichts (die Daten sind schon harmonisiert, siehe oben);
+  im Probe-Skript schaltet `LS_RAW_DN=1` das ein.
 - Ergebnis: alle 8 GRW-Anlagen der Kachel gefunden, mit fast derselben Abdeckung wie openEO (z. B. 0,69/0,69, 0,72/0,67,
   0,86/0,84).
 - Vergleich mit der openEO-Kachel (PV-Mapper-PC): openEO meldet 30 363 Pixel, davon 23 627 in zwei Randstreifen ohne
