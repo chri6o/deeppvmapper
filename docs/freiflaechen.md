@@ -332,6 +332,12 @@ dem Repo der Autoren (`clausmichele/openEO_photovoltaic`, `random_forest_median_
 - Kachel E4840N3280 (östlich Poznań), Fenster 07–09/2026, 77 Szenen (33UXU, 33UYU).
 - **Werte ohne Abzug des Offsets** (Rohwerte mit +1000): mit Harmonisierung (−1000) erkennt das Modell nichts. Das Modell wurde
   so trainiert; die Umgebungsvariable `LS_RAW_DN=1` schaltet das ein und muss für Läufe gesetzt sein.
-- Ergebnis: alle 8 GRW-Anlagen der Kachel gefunden (Abdeckung 15–84 %), 67 Flächen ≥ 20 Pixel, davon 12 auf GRW-Anlagen.
-  openEO meldete für dieselbe Kachel 30 363 Pixel, lokal 6 699; der Pixelvergleich mit der openEO-Kachel steht aus (liegt auf dem PC).
-- Laufzeit auf 2 Kernen (Cloud-Container): 5 Minuten je 20-km-Kachel, davon 2,6 min Lesen, 1 min Median, 1,3 min Modell.
+- Ergebnis: alle 8 GRW-Anlagen der Kachel gefunden, mit fast derselben Abdeckung wie openEO (z. B. 0,69/0,69, 0,72/0,67,
+  0,86/0,84).
+- Vergleich mit der openEO-Kachel (PV-Mapper-PC): openEO meldet 30 363 Pixel, davon 23 627 in zwei Randstreifen ohne
+  WorldCover-Daten (Phantomflächen, die `valid_area` ohnehin verwirft). Im gültigen Bereich: openEO 6 637, lokal 6 467 Pixel,
+  IoU 0,50; 45 von 62 openEO-Flächen (≥ 20 Pixel) auch lokal, 47 von 66 lokalen auch bei openEO. Alle Flächen ≥ 100 Pixel
+  (1 ha) bis auf eine stimmen überein; die Abweichungen sind kleine Flächen um 0,4 ha an der Schwelle.
+- Laufzeit PV-Mapper-PC: 3,5 Minuten je 20-km-Kachel, davon 2,9 min Lesen der Bilder (77 Szenen), 33 s Median, 6 s Modell.
+  Das Lesen ist der Engpass; Hochrechnung ohne Optimierung: Wielkopolskie (~75 Kacheln) ~4,5 h, Polen (~780 Kacheln) ~45 h
+  je Monatslauf.
