@@ -4,7 +4,9 @@ Reads Sentinel-2 L2A COGs from Earth Search (AWS, no credits), replays the UDP s
 (SCL dilation mask, weekly mean, linear gap filling, temporal median, ONNX RF, 3x3 opening)
 on the exact grid of an openEO result GeoTIFF and compares both. Prints timings per step.
 
-usage: python local_scan.py REF.tif START END MODEL.onnx OUT.tif
+usage: python local_scan.py REF START END MODEL.onnx OUT.tif [STRIPS]
+REF is an openEO result GeoTIFF or "utm33:minx,miny,maxx,maxy" (grid only, no comparison).
+STRIPS > 1 processes the tile in horizontal strips (with an 800 m overlap for the SCL dilation) to save memory.
 """
 import datetime as dt
 import json
@@ -16,6 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import onnxruntime as ort
 import rasterio
+import rasterio.crs
+import rasterio.transform
 import requests
 from rasterio.enums import Resampling
 from rasterio.vrt import WarpedVRT
@@ -76,17 +80,43 @@ def interp_nan(a):
     return np.where(fill, pv + (nv - pv) * w, a)
 
 
-def main(ref, start, end, model, out):
+def grid(ref):
+    if ref.startswith("utm33:"):
+        x0, y0, x1, y1 = (float(v) for v in ref[6:].split(","))
+        x0, y1 = x0 // 10 * 10, -(-y1 // 10) * 10
+        w, h = int(-(-(x1 - x0) // 10)), int(-(-(y1 - y0) // 10))
+        return dict(crs=rasterio.crs.CRS.from_epsg(32633), transform=rasterio.Affine(10, 0, x0, 0, -10, y1),
+                    width=w, height=h), None
     with rasterio.open(ref) as r:
-        prof = dict(crs=r.crs, transform=r.transform, width=r.width, height=r.height)
-        ref_pv = r.read(1)
-        bbox = list(transform_bounds(r.crs, "EPSG:4326", *r.bounds))
+        return dict(crs=r.crs, transform=r.transform, width=r.width, height=r.height), r.read(1)
+
+
+def main(ref, start, end, model, out, strips="1"):
+    full, ref_pv = grid(ref)
+    strips, pad = int(strips), 80
+    FH = full["height"]
+    lab = np.zeros((FH, full["width"]), np.uint8)
+    valid = np.zeros((FH, full["width"]), bool)
+    items = None
+    for k in range(strips):
+        r0, r1 = FH * k // strips, FH * (k + 1) // strips
+        a0, a1 = max(r0 - pad, 0), min(r1 + pad, FH)
+        prof = dict(full, height=a1 - a0, transform=full["transform"] * full["transform"].translation(0, a0))
+        l, v, items = strip(prof, start, end, model, items)
+        lab[r0:r1], valid[r0:r1] = l[r0 - a0:r1 - a0], v[r0 - a0:r1 - a0]
+        print(f"strip {k + 1}/{strips} done", flush=True)
+    finish(full, lab, valid, ref_pv, out, len(items))
+
+
+def strip(prof, start, end, model, items):
+    bbox = list(transform_bounds(prof["crs"], "EPSG:4326", *rasterio.transform.array_bounds(prof["height"], prof["width"], prof["transform"])))
     prof20 = dict(prof, transform=prof["transform"] * prof["transform"].scale(2, 2),
                   width=(prof["width"] + 1) // 2, height=(prof["height"] + 1) // 2)
-    t0 = time.time()
-    items = search(bbox, start, end)
-    tick("stac", t0)
-    print(len(items), "scenes", sorted({i["properties"]["s2:mgrs_tile"] if "s2:mgrs_tile" in i["properties"] else i["id"].split("_")[1] for i in items}))
+    if items is None:
+        t0 = time.time()
+        items = search(bbox, start, end)
+        tick("stac", t0)
+        print(len(items), "scenes", sorted({i["id"].split("_")[1] for i in items}))
 
     # weekly bins (ISO weeks overlapping the window)
     s, e = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
@@ -113,6 +143,7 @@ def main(ref, start, end, model, out):
             v = read(a[b]["href"], prof).astype(np.float32)
             rb = (a[b].get("raster:bands") or [{}])[0]
             off = rb.get("offset", 0) / rb.get("scale", 1e-4) if rb.get("scale") else 0   # -0.1/1e-4 = -1000 DN
+            off = 0 if os.environ.get("LS_RAW_DN") else off                                 # keep the +1000 offset
             x[k] = np.where(v > 0, np.maximum(v + off, 0), np.nan)
         x[:, bad] = np.nan
         return it, x, bad
@@ -150,7 +181,10 @@ def main(ref, start, end, model, out):
     lab = np.concatenate([sess.run(["output_label"], {"input": feat[i:i + 500000]})[0]
                           for i in range(0, len(feat), 500000)]).reshape(H, W).astype(np.uint8)
     tick("onnx", t0)
+    return lab, ~np.isnan(med[0]), items
 
+
+def finish(prof, lab, valid, ref_pv, out, n_items):
     t0 = time.time()
     ero = ndimage.uniform_filter(lab.astype(np.float32), 3, mode="constant") * 9 >= 8.999
     pv = (ndimage.uniform_filter(ero.astype(np.float32), 3, mode="constant") > 0).astype(np.uint8)
@@ -160,6 +194,11 @@ def main(ref, start, end, model, out):
         o.write(pv, 1)
         o.write(lab, 2)
 
+    res = dict(pixels_local=int(pv.sum()), valid_median=round(float(valid.mean()), 3), timings_s=T, scenes=n_items,
+               px=int(pv.size))
+    if ref_pv is None:
+        print(json.dumps(res, indent=1))
+        return
     # comparison with the openEO result
     a, b = pv == 1, ref_pv == 1
     inter, union = (a & b).sum(), (a | b).sum()
@@ -172,13 +211,11 @@ def main(ref, start, end, model, out):
         return int(big.sum()), int((big & (hit > 0)).sum())
     ca, ha = comps(la, na, b)
     cb, hb = comps(lb, nb, a)
-    res = dict(pixels_local=int(a.sum()), pixels_openeo=int(b.sum()), iou=round(inter / max(union, 1), 3),
+    res.update(pixels_openeo=int(b.sum()), iou=round(inter / max(union, 1), 3),
                areas_local=ca, areas_local_also_openeo=ha, areas_openeo=cb, areas_openeo_also_local=hb,
-               raw_label_agree=round(float((lab == 1)[b].mean()), 3) if b.any() else None,
-               valid_median=round(float((~np.isnan(med[0])).mean()), 3), timings_s=T, scenes=len(items),
-               px=H * W)
+               raw_label_agree=round(float((lab == 1)[b].mean()), 3) if b.any() else None)
     print(json.dumps(res, indent=1))
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:6])
+    main(*sys.argv[1:7])

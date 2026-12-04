@@ -321,3 +321,17 @@ Die 10.000 freien Credits für Dezember waren nach drei Tagen verbraucht (Sentin
 wiederholte Teile nach Serverfehlern). Seitdem prüft jeder openEO-Auftrag vorher das Monatsbudget (`ground_openeo_budget`,
 Voreinstellung 8.000) gegen eine Schätzung und bucht die Kosten fertiger und fehlgeschlagener Aufträge
 (`<ground_dir>/openeo_credits.json`); ist das Budget erreicht, endet der Auftrag sauber und lässt sich im Folgemonat fortsetzen.
+
+## Probelauf lokale Grobsuche (04.12.2026)
+
+Die openEO-Grobsuche (Eurac-UDP) ist in `tools/local_scan.py` nachgebaut: Sentinel-2-L2A-COGs von Earth Search (AWS, frei),
+SCL-Dilatationsmaske, Wochenmittel, lineare Lückenfüllung, Median, Random Forest (ONNX), 3×3-Öffnung, auf dem Raster einer
+openEO-Kachel. Das Modell der UDP liegt bei VITO (artifactory.vgt.vito.be, derzeit nicht erreichbar); verwendet ist das Modell aus
+dem Repo der Autoren (`clausmichele/openEO_photovoltaic`, `random_forest_median_depth_15.onnx`).
+
+- Kachel E4840N3280 (östlich Poznań), Fenster 07–09/2026, 77 Szenen (33UXU, 33UYU).
+- **Werte ohne Abzug des Offsets** (Rohwerte mit +1000): mit Harmonisierung (−1000) erkennt das Modell nichts. Das Modell wurde
+  so trainiert; die Umgebungsvariable `LS_RAW_DN=1` schaltet das ein und muss für Läufe gesetzt sein.
+- Ergebnis: alle 8 GRW-Anlagen der Kachel gefunden (Abdeckung 15–84 %), 67 Flächen ≥ 20 Pixel, davon 12 auf GRW-Anlagen.
+  openEO meldete für dieselbe Kachel 30 363 Pixel, lokal 6 699; der Pixelvergleich mit der openEO-Kachel steht aus (liegt auf dem PC).
+- Laufzeit auf 2 Kernen (Cloud-Container): 5 Minuten je 20-km-Kachel, davon 2,6 min Lesen, 1 min Median, 1,3 min Modell.
