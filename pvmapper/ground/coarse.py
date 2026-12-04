@@ -388,13 +388,17 @@ def run(job, cfg: dict):
     if p.get("max_tiles"):
         ts = ts[: int(p["max_tiles"])]
     km2 = sum(t["km2"] for t in ts)
+    engine = p.get("engine") or cfg.get("ground_scan_engine", "lokal")    # 'lokal' (PC, Earth Search) or 'openeo'
     de = lambda x: f"{x:,.0f}".replace(",", ".")                     # noqa: E731
     job.log(f"Grobsuche {reg['name']} {month} (Fenster {start} – {end}): {len(ts)} Kacheln, {de(km2)} km², "
-            f"geschätzt {de(km2 * CREDITS_PER_KM2)} openEO-Credits")
+            + ("lokal auf dem PC (Sentinel-2 von Earth Search)" if engine == "lokal"
+               else f"openEO, geschätzt {de(km2 * CREDITS_PER_KM2)} Credits"))
     if p.get("dry_run"):
         return
     variant = "" if (km == float(cfg.get("ground_tile_km", 20)) and wc_on == bool(cfg.get("ground_scan_worldcover", True))) \
         else f"km{int(km)}{'' if wc_on else '-ohne-wc'}"
+    if p.get("compare_engine"):                  # test: a second engine's tiles in their own folder, nothing stored
+        variant = (variant + "-" if variant else "") + engine
     d = os.path.join(base, "scan", month, variant) if variant else os.path.join(base, "scan", month)
     os.makedirs(d, exist_ok=True)
     sp = os.path.join(d, "state.json")
@@ -405,9 +409,13 @@ def run(job, cfg: dict):
         json.dump(state, open(sp, "w"))
     job.total = len(ts) * 2
     job.done = len(state.get("done", []))
-    conn = connect(cfg, job.log)
-    run_tiles(conn, ts, start, end, d, cfg, job, state, save_state)
-    if p.get("measure_only"):                                       # test of settings: time and credits, nothing stored
+    if engine == "lokal":
+        from . import local_s2
+        local_s2.run_tiles(job, dict(cfg, ground_scan_worldcover=wc_on), ts, start, end, d, state, save_state)
+    else:
+        conn = connect(cfg, job.log)
+        run_tiles(conn, ts, start, end, d, cfg, job, state, save_state)
+    if p.get("measure_only") or p.get("compare_engine"):                                       # test of settings: time and credits, nothing stored
         for t in ts:
             sec, cr = (state.get("seconds") or {}).get(t["id"]), (state.get("credits") or {}).get(t["id"])
             job.log(f"Messung {t['id']} ({km:.0f} km, WorldCover {'an' if wc_on else 'aus'}, {t['km2']:.0f} km²): "

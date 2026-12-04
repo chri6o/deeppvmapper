@@ -66,6 +66,9 @@ DEFAULTS = {
     "ground_scan_skip_months": [12, 1, 2],   # windows ending in these months are skipped (snow, clouds, low sun)
     "ground_scan_worldcover": True,   # second band with ESA WorldCover 2021 per pixel (confidence, not a hard mask)
     "ground_tile_km": 20,             # tile edge (the Eurac process was validated up to 20 km)
+    "ground_scan_engine": "lokal",    # coarse search on the PC from Earth Search COGs ('lokal', 04.12.2026) or via 'openeo'
+    "ground_local_threads": 24,       # parallel reads of COG windows (local engine)
+    "ground_local_max_cloud": 85,     # scene cloud cover filter, as in the Eurac process
     "ground_openeo_parallel": 2,      # batch jobs at the same time (CDSE free tier: 2)
     "ground_openeo_poll_s": 30,
     "openeo_backend": "https://openeo.dataspace.copernicus.eu",

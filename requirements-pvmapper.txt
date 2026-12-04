@@ -28,3 +28,6 @@ psycopg[binary]>=3.1  # PostGIS: ground-mounted PV (pvmapper/ground), buildings 
 openeo>=0.30           # coarse search for ground-mounted PV on the Copernicus Data Space
 tifffile>=2023.1       # GeoTIFF results without GDAL
 scikit-learn>=1.3     # second check of the coarse search (ground/rerank.py): gradient boosting, CPU
+rasterio>=1.4         # local coarse search (ground/local_s2.py): windows of Sentinel-2 COGs, wheel ships its own GDAL
+onnxruntime>=1.17     # local coarse search: the Eurac random forest
+scipy>=1.10           # local coarse search: masks and filters

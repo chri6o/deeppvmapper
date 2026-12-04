@@ -9,7 +9,7 @@ from shapely.geometry import Polygon, box
 from pvmapper.ground import inventory as inv
 from pvmapper.ground import store
 
-CFG = {"ground_min_ha": 0.5, "ground_max_building_share": 0.2}
+CFG = {"ground_min_ha": 0.5, "ground_max_building_share": 0.2, "ground_scan_engine": "openeo"}
 DSN = os.environ.get("PVMAPPER_GROUND_TEST_DSN", "postgresql://postgres@/pvmapper_ground_test?host=/tmp&port=5433")
 D = 1 / 111320                         # ≈ 1 m in degrees of latitude
 
@@ -1292,3 +1292,86 @@ def test_openeo_budget(tmp_path):
         def describe(self):
             return {"costs": 25}
     assert budget.book(cfg, BJ()) == 25 and budget.used(cfg) == 85
+
+
+# -- local coarse search (ground/local_s2.py) --------------------------------------------------------------------------
+
+import numpy as np  # noqa: E402
+from pvmapper.ground import local_s2  # noqa: E402
+
+
+def test_local_helpers():
+    a = np.array([np.nan, 1, np.nan, np.nan, 4, np.nan], np.float32)[:, None]
+    r = local_s2.interp_nan(a).ravel()
+    assert np.isnan(r[0]) and np.isnan(r[-1]) and list(r[1:5]) == [1, 2, 3, 4]
+    lab = np.zeros((10, 10), np.uint8)
+    lab[2:6, 2:6] = 1
+    lab[8, 8] = 1                                                         # single pixel: removed by the opening
+    o = local_s2.opening(lab)
+    assert o[2:6, 2:6].all() and o.sum() == 16
+    it = lambda i, d="2026-08-01T10:00:00Z": {"id": i, "properties": {"datetime": d}}   # noqa: E731
+    got = local_s2.dedup([it("S2B_33UXU_20180607_0_L2A"), it("S2B_33UXU_20180607_1_L2A"), it("S2A_33UXT_20180607_0_L2A")])
+    assert sorted(x["id"] for x in got) == ["S2A_33UXT_20180607_0_L2A", "S2B_33UXU_20180607_1_L2A"]
+    assert local_s2.offset_dn({"raster:bands": [{"scale": 0.0001, "offset": -0.1}]}) == pytest.approx(-1000)
+    assert local_s2.offset_dn({"raster:bands": [{"scale": 0.0001, "offset": 0}]}) == 0
+    g = local_s2.grid([17.64, 52.36, 17.96, 52.56])
+    assert g["crs"].to_epsg() == 32633 and g["transform"].a == 10 and 2200 < g["width"] < 2400
+    assert local_s2.weeks_of("2026-07-01", "2026-10-01")[0].isoformat() == "2026-06-29"
+    bad = local_s2.scl_bad(np.full((200, 200), 4, np.uint8))
+    assert not bad.any()
+    s = np.full((200, 200), 4, np.uint8)
+    s[100, 100] = 9                                                       # one cloud pixel masks a 77-px disc
+    assert local_s2.scl_bad(s)[100, 130] and not local_s2.scl_bad(s)[100, 150]
+
+
+def test_local_scan_tile(tmp_path, monkeypatch):
+    """the whole tile pipeline with fake imagery: a PV-like block is found, the GeoTIFF reads like an openEO tile"""
+    bbox = [17.70, 52.40, 17.72, 52.41]
+    items = [{"id": f"S2A_33UXU_202608{d:02d}_0_L2A", "properties": {"datetime": f"2026-08-{d:02d}T10:00:00Z"},
+              "assets": {k: {"href": f"{k}|{d}", "raster:bands": [{"scale": 1e-4, "offset": -0.1}]}
+                         for k in local_s2.BANDS + ["scl"]}} for d in (3, 10, 17)]
+    monkeypatch.setattr(local_s2, "search", lambda *a, **k: items)
+
+    def fake_read(href, g, tries=4, **kw):
+        name, day = href.split("|")
+        h, w = g["height"], g["width"]
+        if name == "scl":
+            return np.full((h, w), 4, np.uint8)
+        v = np.full((h, w), 1500, np.uint16)
+        v[20:60, 30:90] = 3000 if name == "nir" else 2500                  # the "plant"
+        return v
+    monkeypatch.setattr(local_s2, "read_retry", fake_read)
+    seen = {}
+
+    def fake_predict(med, path, threads=0):
+        seen["med"] = med
+        return (med[6] > 2500).astype(np.uint8)                            # nir 3000 (harmonised 2000 + 1000)
+    monkeypatch.setattr(local_s2, "predict", fake_predict)
+    monkeypatch.setattr(local_s2, "model_path", lambda cfg: "x.onnx")
+    monkeypatch.setattr(local_s2, "worldcover", lambda g, b: np.full((g["height"], g["width"]), 40, np.float32))
+    out = str(tmp_path / "t.tif")
+    r = local_s2.scan_tile(bbox, "2026-07-01", "2026-10-01", out, {"ground_local_threads": 4})
+    assert r["szenen_genutzt"] == 3 and r["pv_px"] == 40 * 60
+    assert seen["med"][0, 0, 0] == pytest.approx(1500)                     # harmonised (−1000) + 1000
+    arr, aff, crs = coarse.read_geotiff(out)
+    assert arr.shape[0] == 2 and crs == "EPSG:32633" and aff[1] == 10
+    assert np.nansum(arr[0]) == 2400 and np.nanmax(arr[1]) == 40
+    polys = coarse.polygons(np.nan_to_num(arr[0]), aff, crs)
+    assert len(polys) == 1
+
+
+def test_scan_uses_local_engine(tmp_path, monkeypatch):
+    from pvmapper.jobs import Job, runner
+    calls = []
+
+    def fake_local(job, cfg, todo, start, end, d, state, save_state):
+        calls.append((len(todo), d))
+    monkeypatch.setattr(local_s2, "run_tiles", fake_local)
+    monkeypatch.setattr(coarse, "connect", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no openEO")))
+    cfg = {**CFG, "ground_scan_engine": "lokal", "jobs_dir": str(tmp_path)}
+    base = tmp_path / "_ground" / "pl-wielkopolskie"
+    base.mkdir(parents=True)
+    (base / "region.poly").write_text("r\n1\n  16.9 52.0\n  16.9 52.1\n  17.1 52.1\n  17.1 52.0\nEND\nEND\n")
+    job = Job(str(tmp_path), "ground_scan", {"region": "pl-wielkopolskie", "month": "2026-09", "max_tiles": 1, "compare_engine": True})
+    runner("ground_scan")(job, cfg)
+    assert calls and calls[0][1].endswith(os.path.join("2026-09", "lokal")) and any("lokal auf dem PC" in ln for ln in job.log_lines)
