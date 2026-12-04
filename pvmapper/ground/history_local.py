@@ -4,8 +4,9 @@ Same result as history.build on openEO: per fence and its ring, per month the me
 (SCL classes 0, 1, 3, 8, 9, 10, 11 masked), averaged over the polygon – written as openEO's JSON ({date: [[bands] per
 geometry]}), so history.parse_result, features and change_point work unchanged.
 
-Cheaper than reading every scene: per group (fences within `ground_history_local_cell_km`) the bands are read at 20 m (the COG
-overviews, ample for fence means) and only the `ground_history_local_per_month` clearest scenes of each month. Values are
+Cheaper than reading every scene: per group (fences within `ground_history_local_cell_km`) the bands are read at 20 m (the
+first COG overview of the 10-m bands, ample for fence means) and only the `ground_history_local_per_month` clearest scenes of
+each month. Measured 04.12.2026 on the PC: about 3–5 min per group, mostly waiting for the reads. Values are
 harmonised (Earth Search COGs already are; local_s2.shift_of).
 """
 
@@ -63,7 +64,10 @@ def scene(it: dict, g: dict) -> np.ndarray | None:
     x = np.full((len(BANDS), g["height"], g["width"]), np.nan, np.float32)
     shift = None
     for k, b in enumerate(BANDS):
-        v = local_s2.read_retry(it["assets"][b]["href"], g, resampling=Resampling.average).astype(np.float32)
+        a = it["assets"][b]
+        res = (a.get("raster:bands") or [{}])[0].get("spatial_resolution") or a.get("gsd") or 10
+        ov = 0 if res <= 10 and g["transform"].a >= 20 else None        # 10-m bands: their 20-m overview, a quarter of the bytes
+        v = local_s2.read_retry(a["href"], g, resampling=Resampling.average, overview=ov).astype(np.float32)
         if shift is None:
             shift = local_s2.shift_of(v[ok], it["assets"][b])
         x[k] = np.where(ok & (v > 0), np.maximum(v + shift, 0), np.nan)

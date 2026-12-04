@@ -110,12 +110,14 @@ def coarser(g: dict, f: int) -> dict:
     return dict(g, transform=g["transform"] * g["transform"].scale(f, f), width=-(-g["width"] // f), height=-(-g["height"] // f))
 
 
-def read(href: str, g: dict, nodata=0, resampling=None) -> np.ndarray:
-    """one band of a COG on grid g (only the needed blocks are fetched)"""
+def read(href: str, g: dict, nodata=0, resampling=None, overview: int | None = None) -> np.ndarray:
+    """one band of a COG on grid g (only the needed blocks are fetched); `overview` reads that overview level instead of the
+    full resolution (0 = half resolution)"""
     import rasterio
     from rasterio.enums import Resampling
     from rasterio.vrt import WarpedVRT
-    with rasterio.Env(**GDAL_ENV), rasterio.open(href) as src, \
+    kw = {} if overview is None else {"overview_level": overview}
+    with rasterio.Env(**GDAL_ENV), rasterio.open(href, **kw) as src, \
             WarpedVRT(src, crs=g["crs"], transform=g["transform"], width=g["width"], height=g["height"],
                       resampling=resampling or Resampling.nearest, nodata=nodata) as v:
         return v.read(1)
