@@ -1314,6 +1314,9 @@ def test_local_helpers():
     assert sorted(x["id"] for x in got) == ["S2A_33UXT_20180607_0_L2A", "S2B_33UXU_20180607_1_L2A"]
     assert local_s2.offset_dn({"raster:bands": [{"scale": 0.0001, "offset": -0.1}]}) == pytest.approx(-1000)
     assert local_s2.offset_dn({"raster:bands": [{"scale": 0.0001, "offset": 0}]}) == 0
+    a = {"raster:bands": [{"scale": 0.0001, "offset": -0.1}]}
+    assert local_s2.shift_of(np.full(500, 534, np.uint16), a) == 0                         # harmonised data
+    assert local_s2.shift_of(np.full(500, 1534, np.uint16), a) == pytest.approx(-1000)     # offset still in the data
     g = local_s2.grid([17.64, 52.36, 17.96, 52.56])
     assert g["crs"].to_epsg() == 32633 and g["transform"].a == 10 and 2200 < g["width"] < 2400
     assert local_s2.weeks_of("2026-07-01", "2026-10-01")[0].isoformat() == "2026-06-29"
@@ -1337,7 +1340,7 @@ def test_local_scan_tile(tmp_path, monkeypatch):
         h, w = g["height"], g["width"]
         if name == "scl":
             return np.full((h, w), 4, np.uint8)
-        v = np.full((h, w), 1500, np.uint16)
+        v = np.full((h, w), 500, np.uint16)
         v[20:60, 30:90] = 3000 if name == "nir" else 2500                  # the "plant"
         return v
     monkeypatch.setattr(local_s2, "read_retry", fake_read)
@@ -1345,14 +1348,14 @@ def test_local_scan_tile(tmp_path, monkeypatch):
 
     def fake_predict(med, path, threads=0):
         seen["med"] = med
-        return (med[6] > 2500).astype(np.uint8)                            # nir 3000 (harmonised 2000 + 1000)
+        return (med[6] > 2500).astype(np.uint8)                            # nir 3000
     monkeypatch.setattr(local_s2, "predict", fake_predict)
     monkeypatch.setattr(local_s2, "model_path", lambda cfg: "x.onnx")
     monkeypatch.setattr(local_s2, "worldcover", lambda g, b: np.full((g["height"], g["width"]), 40, np.float32))
     out = str(tmp_path / "t.tif")
     r = local_s2.scan_tile(bbox, "2026-07-01", "2026-10-01", out, {"ground_local_threads": 4})
     assert r["szenen_genutzt"] == 3 and r["pv_px"] == 40 * 60
-    assert seen["med"][0, 0, 0] == pytest.approx(1500)                     # harmonised (−1000) + 1000
+    assert seen["med"][0, 0, 0] == pytest.approx(500)                     # already harmonised: offset not applied
     arr, aff, crs = coarse.read_geotiff(out)
     assert arr.shape[0] == 2 and crs == "EPSG:32633" and aff[1] == 10
     assert np.nansum(arr[0]) == 2400 and np.nanmax(arr[1]) == 40

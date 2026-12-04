@@ -398,7 +398,7 @@ def run(job, cfg: dict):
     variant = "" if (km == float(cfg.get("ground_tile_km", 20)) and wc_on == bool(cfg.get("ground_scan_worldcover", True))) \
         else f"km{int(km)}{'' if wc_on else '-ohne-wc'}"
     if p.get("compare_engine"):                  # test: a second engine's tiles in their own folder, nothing stored
-        variant = (variant + "-" if variant else "") + engine
+        variant = (variant + "-" if variant else "") + engine + (f"-{p['tag']}" if p.get("tag") else "")
     d = os.path.join(base, "scan", month, variant) if variant else os.path.join(base, "scan", month)
     os.makedirs(d, exist_ok=True)
     sp = os.path.join(d, "state.json")

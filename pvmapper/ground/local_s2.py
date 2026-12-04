@@ -7,8 +7,10 @@ The result GeoTIFF has the layout of the openEO tiles (band 1 PV 0/1, band 2 ESA
 data), so coarse.py processes both alike.
 
 Trial 04.12.2026 (tile E4840N3280): same plants as openEO, 3.5 min per 20-km tile on the PC, reading the imagery dominates.
-The model expects the values as delivered with the +1000 offset of processing baseline ≥ 04.00 (harmonised values: nothing
-is found), so the input is harmonised value + 1000.
+The model takes harmonised values (as openEO on CDSE delivers them). The Earth Search COGs are already harmonised although
+their metadata still names the −1000 offset of processing baseline ≥ 04.00 (summer blue around 500, not 1500); applying it
+breaks the classifier (nothing, or a quarter of all fields, is PV). So the offset is only applied when the blue band of the
+scene shows it is still in the data (2nd percentile ≥ 1000).
 """
 
 from __future__ import annotations
@@ -74,9 +76,18 @@ def item_date(it: dict) -> dt.date:
 
 
 def offset_dn(asset: dict) -> float:
-    """offset in DN (baseline ≥ 04.00: −1000), from the item's raster:bands"""
+    """offset in DN named in the item's raster:bands (baseline ≥ 04.00: −1000)"""
     rb = (asset.get("raster:bands") or [{}])[0]
     return rb.get("offset", 0) / rb["scale"] if rb.get("scale") else 0.0
+
+
+def shift_of(blue: np.ndarray, asset: dict) -> float:
+    """offset to apply: the named one only if the data still carry it (dark pixels of the blue band ≥ 1000 DN)"""
+    off = offset_dn(asset)
+    v = blue[blue > 0]
+    if not off or v.size < 100:
+        return 0.0
+    return off if np.percentile(v, 2) >= -off else 0.0
 
 
 # -- grid and reading --------------------------------------------------------------------------------------------------
@@ -238,10 +249,14 @@ def scan_tile(bbox: list, start: str, end: str, out: str, cfg: dict, log=print, 
         if not (scl > 0).any():
             return None
         bad = scl_bad(scl) | (scl == 0)
-        return None if bad.all() else bad
+        if bad.all():
+            return None
+        blue = read_retry(it["assets"]["blue"]["href"], g20)
+        return bad, shift_of(blue[~bad], it["assets"]["blue"])
     with ThreadPoolExecutor(threads) as ex:
         masks = list(ex.map(mask, items))
-    use = [(it, m) for it, m in zip(items, masks) if m is not None]
+    use = [(it, m[0], m[1]) for it, m in zip(items, masks) if m is not None]
+    shifted = sum(1 for u in use if u[2])
     if cancel:
         cancel()
 
@@ -251,11 +266,11 @@ def scan_tile(bbox: list, start: str, end: str, out: str, cfg: dict, log=print, 
 
     def band(task):
         k, b = task
-        it, bad20 = use[k]
+        it, bad20, shift = use[k]
         a = it["assets"][BANDS[b]]
         v = read_retry(a["href"], g).astype(np.float32)
         ok = (v > 0) & ~up2(bad20, H, W)
-        v = np.where(ok, np.maximum(v + offset_dn(a), 0) + 1000, 0)          # model input: harmonised value + 1000
+        v = np.where(ok, np.maximum(v + shift, 0), 0)                      # model input: harmonised value
         wk = (item_date(it) - weeks[0]).days // 7
         with lock:
             acc[wk, b] += v
@@ -292,7 +307,7 @@ def scan_tile(bbox: list, start: str, end: str, out: str, cfg: dict, log=print, 
         if wc is not None:
             o.write(wc, 2)
     os.replace(tmp, out)
-    return {"szenen": len(items), "szenen_genutzt": len(use), "pv_px": int(np.nansum(pv)), "gueltig": round(float(valid.mean()), 3),
+    return {"szenen": len(items), "szenen_genutzt": len(use), "offset_abgezogen": shifted, "pv_px": int(np.nansum(pv)), "gueltig": round(float(valid.mean()), 3),
             "sekunden": T}
 
 
