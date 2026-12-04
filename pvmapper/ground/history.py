@@ -422,10 +422,18 @@ def run(job, cfg: dict):
     from . import inventory
     d = os.path.join(inventory.workdir(cfg, key), "history")
     os.makedirs(d, exist_ok=True)
-    job.total, job.done = len(groups), 0
-    job.log(f"Baudatum aus Sentinel-2 ({start} bis {end}): {len(fences)} Flächen in {len(groups)} openEO-Aufträgen")
-    conn = coarse.connect(cfg, job.log)
-    results = run_groups(job, cfg, conn, groups, d, lambda fc: build(conn, fc, start, end, extent), f"pvmapper Baudatum {key}")
+    engine = job.params.get("engine") or cfg.get("ground_history_engine", "lokal")
+    if engine == "lokal":                         # on the PC from Earth Search COGs (history_local.py)
+        from . import history_local
+        groups = spatial_groups(fences, float(cfg.get("ground_history_local_cell_km", 10)), chunk)
+        job.total, job.done = len(groups), 0
+        job.log(f"Baudatum aus Sentinel-2 ({start} bis {end}): {len(fences)} Flächen in {len(groups)} Teilen, lokal auf dem PC")
+        results = history_local.run_groups(job, cfg, groups, os.path.join(d, "lokal"), start, end)
+    else:
+        job.total, job.done = len(groups), 0
+        job.log(f"Baudatum aus Sentinel-2 ({start} bis {end}): {len(fences)} Flächen in {len(groups)} openEO-Aufträgen")
+        conn = coarse.connect(cfg, job.log)
+        results = run_groups(job, cfg, conn, groups, d, lambda fc: build(conn, fc, start, end, extent), f"pvmapper Baudatum {key}")
     n = {"gebaut": 0, "vor": 0, "keine_aenderung": 0, "unklar": 0, "zu_wenig_daten": 0}
     for i, text in results.items():
         g = groups[i]

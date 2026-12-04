@@ -1378,3 +1378,33 @@ def test_scan_uses_local_engine(tmp_path, monkeypatch):
     job = Job(str(tmp_path), "ground_scan", {"region": "pl-wielkopolskie", "month": "2026-09", "max_tiles": 1, "compare_engine": True})
     runner("ground_scan")(job, cfg)
     assert calls and calls[0][1].endswith(os.path.join("2026-09", "lokal")) and any("lokal auf dem PC" in ln for ln in job.log_lines)
+
+
+def test_history_local_group_series(monkeypatch):
+    """local history: per month the median of the clearest scenes, averaged over fence and ring, in openEO's JSON format"""
+    from pvmapper.ground import history_local as hl
+    fence = sq(17.70, 52.40, 200)
+    fc = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {}, "geometry": fence.__geo_interface__},
+        {"type": "Feature", "properties": {}, "geometry": fence.buffer(0.002).difference(fence.buffer(0.0005)).__geo_interface__}]}
+    items = [{"id": f"S2A_33UXU_2020{m:02d}{d:02d}_0_L2A", "properties": {"datetime": f"2020-{m:02d}-{d:02d}T10:00:00Z", "eo:cloud_cover": c},
+              "assets": {k: {"href": f"{k}|{m}|{d}"} for k in hl.BANDS + ["scl"]}}
+             for m, d, c in ((5, 1, 10), (5, 11, 50), (5, 21, 5), (6, 3, 20))]
+    monkeypatch.setattr(hl.local_s2, "search", lambda *a, **k: items)
+    seen = []
+
+    def fake_read(href, g, tries=4, **kw):
+        name, m, d = href.split("|")
+        seen.append((name, m, d))
+        h, w = g["height"], g["width"]
+        if name == "scl":
+            return np.full((h, w), 4, np.uint8)
+        return np.full((h, w), 100 * int(m) + int(d), np.uint16)
+    monkeypatch.setattr(hl.local_s2, "read_retry", fake_read)
+    js = json.loads(hl.group_series(fc, "2020-01-01", "2021-01-01", {"ground_history_local_per_month": 2, "ground_local_threads": 2}))
+    assert sorted(js) == ["2020-05-01T00:00:00Z", "2020-06-01T00:00:00Z"]
+    assert ("red", "5", "11") not in seen                               # the cloudiest scene of May is not read
+    assert js["2020-05-01T00:00:00Z"][0][0] == pytest.approx((501 + 521) / 2) and len(js["2020-05-01T00:00:00Z"]) == 2
+    from pvmapper.ground import history as gh
+    data = gh.parse_result(json.dumps(js), 2)
+    assert data[0]["2020-06"] == [603.0] * 6

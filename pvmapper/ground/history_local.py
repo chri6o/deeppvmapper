@@ -1,0 +1,140 @@
+"""Sentinel-2 history of known fences on the PV-Mapper PC instead of openEO (decision Christoph, 04.12.2026).
+
+Same result as history.build on openEO: per fence and its ring, per month the median of the bands B02, B03, B04, B08, B11, B12
+(SCL classes 0, 1, 3, 8, 9, 10, 11 masked), averaged over the polygon – written as openEO's JSON ({date: [[bands] per
+geometry]}), so history.parse_result, features and change_point work unchanged.
+
+Cheaper than reading every scene: per group (fences within `ground_history_local_cell_km`) the bands are read at 20 m (the COG
+overviews, ample for fence means) and only the `ground_history_local_per_month` clearest scenes of each month. Values are
+harmonised (Earth Search COGs already are; local_s2.shift_of).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import warnings
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+
+from . import local_s2
+
+BANDS = ["blue", "green", "red", "nir", "swir16", "swir22"]        # B02, B03, B04, B08, B11, B12 (history.BANDS)
+BAD_SCL = [0, 1, 3, 8, 9, 10, 11]
+
+
+def pick(items: list[dict], per_month: int) -> list[dict]:
+    """the clearest `per_month` scenes of every month"""
+    by: dict[str, list] = {}
+    for it in items:
+        by.setdefault(it["properties"]["datetime"][:7], []).append(it)
+    out = []
+    for m in sorted(by):
+        out += sorted(by[m], key=lambda i: i["properties"].get("eo:cloud_cover", 100))[:per_month]
+    return out
+
+
+def masks_for(fc: dict, g: dict) -> list[np.ndarray]:
+    """one boolean mask per feature on grid g (all_touched for small polygons)"""
+    from rasterio.features import rasterize
+    from shapely.geometry import shape
+    from .. import geo
+    out = []
+    epsg = f"EPSG:{g['crs'].to_epsg()}"
+    for f in fc["features"]:
+        p = geo.reproject(shape(f["geometry"]), "EPSG:4326", epsg)
+        m = rasterize([(p, 1)], out_shape=(g["height"], g["width"]), transform=g["transform"], fill=0, dtype="uint8")
+        if not m.any():
+            m = rasterize([(p, 1)], out_shape=(g["height"], g["width"]), transform=g["transform"], fill=0, dtype="uint8",
+                          all_touched=True)
+        out.append(m.astype(bool))
+    return out
+
+
+def scene(it: dict, g: dict) -> np.ndarray | None:
+    """(bands, h, w) harmonised values of one scene on grid g, NaN where masked; None without valid pixels"""
+    from rasterio.enums import Resampling
+    scl = local_s2.read_retry(it["assets"]["scl"]["href"], g)
+    ok = ~np.isin(scl, BAD_SCL)
+    if not ok.any():
+        return None
+    x = np.full((len(BANDS), g["height"], g["width"]), np.nan, np.float32)
+    shift = None
+    for k, b in enumerate(BANDS):
+        v = local_s2.read_retry(it["assets"][b]["href"], g, resampling=Resampling.average).astype(np.float32)
+        if shift is None:
+            shift = local_s2.shift_of(v[ok], it["assets"][b])
+        x[k] = np.where(ok & (v > 0), np.maximum(v + shift, 0), np.nan)
+    return x
+
+
+def group_series(fc: dict, start: str, end: str, cfg: dict, cancel=None) -> str:
+    """openEO-style JSON for the features of fc"""
+    from shapely.geometry import shape
+    from shapely.ops import unary_union
+    b = unary_union([shape(f["geometry"]) for f in fc["features"]]).bounds
+    m = 0.001
+    bbox = [b[0] - m, b[1] - m, b[2] + m, b[3] + m]
+    g = local_s2.grid(bbox, 20)
+    masks = masks_for(fc, g)
+    items = local_s2.search(bbox, start, end, float(cfg.get("ground_history_local_max_cloud", 60)))
+    items = pick(items, int(cfg.get("ground_history_local_per_month", 4)))
+    by_month: dict[str, list] = {}
+    with ThreadPoolExecutor(int(cfg.get("ground_local_threads", 24))) as ex:
+        for it, x in zip(items, ex.map(lambda i: scene(i, g), items)):
+            if x is not None:
+                by_month.setdefault(it["properties"]["datetime"][:7], []).append(x)
+            if cancel:
+                cancel()
+    out = {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)                  # all-NaN slices: masked everywhere that month
+        for mon in sorted(by_month):
+            st = np.stack(by_month[mon])
+            med = np.nanmedian(st, axis=0) if len(st) > 1 else st[0]
+            row = []
+            for mk in masks:
+                v = med[:, mk]
+                vals = [float(np.nanmean(v[k])) if np.isfinite(v[k]).any() else None for k in range(len(BANDS))]
+                row.append(vals if all(a is not None for a in vals) else [None] * len(BANDS))
+            out[f"{mon}-01T00:00:00Z"] = row
+    return json.dumps(out)
+
+
+def run_groups(job, cfg: dict, groups: list, d: str, start: str, end: str) -> dict[int, str]:
+    """one group after the other, results kept as <d>/teil<i>.json (restartable; another grouping starts afresh)"""
+    from .rerank import geometries
+    os.makedirs(d, exist_ok=True)
+    sp = os.path.join(d, "state.json")
+    state = json.load(open(sp)) if os.path.exists(sp) else {}
+    want = [[f for f, _ in g] for g in groups]
+    if state.get("groups") != want or state.get("start") != start:
+        for f in os.listdir(d):
+            if f.startswith("teil"):
+                os.remove(os.path.join(d, f))
+        state = {"groups": want, "start": start}
+        json.dump(state, open(sp, "w"))
+    results = {}
+    for i, grp in enumerate(groups):
+        p = os.path.join(d, f"teil{i}.json")
+        if not os.path.exists(p):
+            job.check_cancel()
+            t0 = time.time()
+            try:
+                text = group_series(geometries(grp), start, end, cfg, job.check_cancel)
+            except Exception as e:                                      # noqa: BLE001
+                if type(e).__name__ == "Cancelled":
+                    raise
+                job.log(f"Teil {i + 1}/{len(groups)}: {type(e).__name__}: {str(e)[:200]}")
+                job.step(fehler=1)
+                continue
+            with open(p + ".part", "w") as f:
+                f.write(text)
+            os.replace(p + ".part", p)
+            if i < 2 or (i + 1) % 10 == 0:
+                job.log(f"Teil {i + 1}/{len(groups)} ({len(grp)} Flächen) fertig nach {(time.time() - t0) / 60:.1f} min")
+        results[i] = open(p).read()
+        job.step()
+    return results

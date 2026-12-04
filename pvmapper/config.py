@@ -69,6 +69,10 @@ DEFAULTS = {
     "ground_scan_engine": "lokal",    # coarse search on the PC from Earth Search COGs ('lokal', 04.12.2026) or via 'openeo'
     "ground_local_threads": 24,       # parallel reads of COG windows (local engine)
     "ground_local_max_cloud": 85,     # scene cloud cover filter, as in the Eurac process
+    "ground_history_engine": "lokal", # Sentinel-2 history of the fences on the PC ('lokal') or via 'openeo'
+    "ground_history_local_cell_km": 10,   # fences per read window (local history)
+    "ground_history_local_per_month": 4,  # clearest scenes per month (local history)
+    "ground_history_local_max_cloud": 60,
     "ground_openeo_parallel": 2,      # batch jobs at the same time (CDSE free tier: 2)
     "ground_openeo_poll_s": 30,
     "openeo_backend": "https://openeo.dataspace.copernicus.eu",
