@@ -86,26 +86,33 @@ def rasterize(geoms: list, g: dict, buffer_m: float = 0) -> np.ndarray:
     return rz(shapes, out_shape=(g["height"], g["width"]), transform=g["transform"], fill=0, dtype="uint8").astype(bool)
 
 
-def label_raster(con, g: dict, bbox: list, start: str) -> np.ndarray:
-    """per pixel: 1 PV, 0 not PV, 2 hard negative, 3 ring (not PV, near a plant), 255 ignore (edge of a plant)"""
+def label_raster(con, g: dict, bbox: list, start: str, eurac_pv: np.ndarray | None = None,
+                 wc: np.ndarray | None = None) -> np.ndarray:
+    """per pixel: 1 PV, 0 not PV, 2 hand-rejected find, 3 ring (60–300 m around a plant), 4 Eurac find without a known plant
+    (its typical false alarms: halls, car parks, greenhouses …), 5 built-up or water (WorldCover 50/80), 255 ignore"""
     pos, neg = label_geoms(con, bbox, start)
     p = rasterize(pos, g)
     near = rasterize(pos, g, 60)
     ring = rasterize(pos, g, 300) & ~near
     hard = rasterize(neg, g) & ~near
     lab = np.zeros((g["height"], g["width"]), np.uint8)
+    if wc is not None:
+        lab[np.isin(np.nan_to_num(wc), [50, 80]) & ~near] = 5
     lab[ring] = 3
+    if eurac_pv is not None:
+        lab[eurac_pv.astype(bool) & ~near] = 4
     lab[hard] = 2
     lab[near & ~p] = 255
     lab[p] = 1
     return lab
 
 
-def sample(feat: np.ndarray, lab: np.ndarray, rng, n_pos=30000, n_hard=20000, n_ring=20000, n_rand=60000):
-    """rows (X, y, kind) of one tile"""
+def sample(feat: np.ndarray, lab: np.ndarray, rng, n_pos=30000, n_hard=20000, n_ring=20000, n_rand=100000,
+           n_eurac=30000, n_built=30000):
+    """rows (X, y, kind) of one tile; random negatives outnumber the rest so the model sees the usual landscape"""
     valid = np.isfinite(feat[len(S2_FEATURES)]) | np.isfinite(feat[0])
     rows = []
-    for kind, n in ((1, n_pos), (2, n_hard), (3, n_ring), (0, n_rand)):
+    for kind, n in ((1, n_pos), (2, n_hard), (3, n_ring), (4, n_eurac), (5, n_built), (0, n_rand)):
         idx = np.flatnonzero((lab.ravel() == kind) & valid.ravel())
         if len(idx) > n:
             idx = rng.choice(idx, n, replace=False)
@@ -116,8 +123,10 @@ def sample(feat: np.ndarray, lab: np.ndarray, rng, n_pos=30000, n_hard=20000, n_
     return X, (kind == 1).astype(np.uint8), kind
 
 
-def pick_tiles(con, region: str, ts: list[dict], n_pv: int, n_rand: int, seed: int = 0) -> list[dict]:
-    """the tiles with most labelled PV area, plus some random ones (no PV bias)"""
+def pick_tiles(con, region: str, ts: list[dict], n_pv: int, n_rand: int, seed: int = 0,
+               n_calib: int = 0) -> tuple[list[dict], list[dict]]:
+    """training tiles (most labelled PV area, plus some random ones against a PV bias) and calibration tiles (the next ones
+    with PV, never used for training)"""
     scored = []
     for t in ts:
         a = con.execute("""SELECT coalesce(sum(ST_Area(geom_zaun::geography)), 0) FROM freiflaeche
@@ -126,10 +135,11 @@ def pick_tiles(con, region: str, ts: list[dict], n_pv: int, n_rand: int, seed: i
         scored.append((float(a), t))
     scored.sort(key=lambda x: -x[0])
     top = [t for a, t in scored[:n_pv] if a > 0]
-    rest = [t for _, t in scored if t not in top]
+    calib = [t for a, t in scored[n_pv:n_pv + n_calib] if a > 0]
+    rest = [t for _, t in scored if t not in top and t not in calib]
     rng = np.random.default_rng(seed)
     extra = [rest[i] for i in rng.choice(len(rest), min(n_rand, len(rest)), replace=False)] if rest else []
-    return top + extra
+    return top + extra, calib
 
 
 # -- model -------------------------------------------------------------------------------------------------------------
@@ -186,6 +196,7 @@ def train(X: np.ndarray, y: np.ndarray, kind: np.ndarray, groups: np.ndarray, se
         np.concatenate([groups, groups[k]])
     w = np.where(y == 1, 0.5 / max(y.mean(), 1e-6), 0.5 / max(1 - y.mean(), 1e-6))
     w[kind == 2] *= 3                                                    # hand-rejected look-alikes count more
+    w[kind == 4] *= 2                                                    # Eurac's false alarms (a few are unlabelled PV)
     val = np.array([int(hashlib.md5(str(t).encode()).hexdigest(), 16) % 5 == 0 for t in groups])
     clf = HistGradientBoostingClassifier(max_iter=500, learning_rate=0.08, max_leaf_nodes=63, l2_regularization=1.0,
                                          early_stopping=False, random_state=seed)
@@ -233,66 +244,122 @@ def compare(pv: np.ndarray, lab: np.ndarray, valid: np.ndarray, min_px: int = 50
     return {"anlagen": rec, "gefunden": hit, "fehlfunde": fp, "fehlfunde_ha": round(fp_px / 100, 1), "funde_px": int((pv & valid).sum())}
 
 
+def save_tile(f: str, prob: np.ndarray, eu: np.ndarray, lab: np.ndarray, valid: np.ndarray):
+    """probability (0–250, 255 = none), Eurac result, labels and validity of a whole tile, for threshold sweeps"""
+    q = np.where(np.isfinite(prob), np.round(np.nan_to_num(prob) * 250), 255).astype(np.uint8)
+    os.makedirs(os.path.dirname(f), exist_ok=True)
+    np.savez_compressed(f + ".part.npz", prob=q, eurac=np.packbits(eu), lab=lab, valid=np.packbits(valid), shape=lab.shape)
+    os.replace(f + ".part.npz", f)
+
+
+def sweep(files: list[str], thresholds) -> dict:
+    """totals of compare() per threshold (own model) and for Eurac over the saved tiles"""
+    tot: dict = {"eurac": {}}
+    for f in files:
+        z = np.load(f)
+        h, w = (int(v) for v in z["shape"])
+        valid = np.unpackbits(z["valid"])[: h * w].reshape(h, w).astype(bool)
+        eu = np.unpackbits(z["eurac"])[: h * w].reshape(h, w).astype(bool)
+        lab, prob = z["lab"], z["prob"]
+        res = {"eurac": compare(eu, lab, valid)}
+        for t in thresholds:
+            res[f"{t:.3f}"] = compare(local_s2.opening((prob >= round(t * 250)) & (prob < 255)).astype(bool), lab, valid)
+        for k, v in res.items():
+            for a, x in v.items():
+                tot.setdefault(k, {})[a] = round(tot.setdefault(k, {}).get(a, 0) + x, 1)
+    return tot
+
+
+def choose_threshold(tot: dict) -> float:
+    """the lowest threshold whose false finds stay at Eurac's level (most plants found); else the strictest"""
+    eu = tot["eurac"]["fehlfunde"]
+    ts = sorted(float(k) for k in tot if k != "eurac")
+    ok = [t for t in ts if tot[f"{t:.3f}"]["fehlfunde"] <= eu]
+    return ok[0] if ok else ts[-1]
+
+
+THRESHOLDS = [round(x, 3) for x in list(np.arange(0.5, 0.95, 0.05)) + list(np.arange(0.95, 0.996, 0.005))]
+
+
 # -- job ---------------------------------------------------------------------------------------------------------------
 
+def tile_arrays(con, t: dict, start: str, end: str, cfg: dict, cancel, with_kinds: bool):
+    """features, S2 median, Eurac result, labels and validity of one tile"""
+    g = local_s2.grid(t["bbox"])
+    feat, med, info = stack(g, t["bbox"], start, end, cfg, None, cancel)
+    eu = local_s2.eurac(med, cfg).astype(bool)
+    wc = local_s2.worldcover(g, t["bbox"]) if with_kinds else None
+    lab = label_raster(con, g, t["bbox"], start, eu if with_kinds else None, wc)
+    valid = np.isfinite(med[0]) & np.isfinite(feat[len(S2_FEATURES)])
+    return feat, eu, lab, valid, info
+
+
 def run(job, cfg: dict):
-    """job kind 'ground_coarse_model': params step (features | train | eval | all), month (window end, default 2026-09),
-    regions / eval_regions, tiles_pv / tiles_rand per region, model (for eval)"""
+    """job kind 'ground_coarse_model': params step (features | train | calib | eval | all), month (window end, default
+    2026-09), regions / eval_regions, tiles_pv / tiles_rand / tiles_calib per region, model, max_tiles (eval)"""
+    import glob
+    import joblib
     from . import coarse, inventory, store
     p = job.params
     month = p.get("month") or "2026-09"
     start, end = coarse.window(month)
     base = os.path.join(os.path.dirname(inventory.workdir(cfg, "x")), "coarse_model", month)
     con = store.connect(cfg)
-    steps = ["features", "train", "eval"] if (p.get("step") or "all") == "all" else [p["step"]]
+    steps = ["features", "train", "calib", "eval"] if (p.get("step") or "all") == "all" else [p["step"]]
     name = p.get("model")
+    version = p.get("version") or "v2"                  # v2: Eurac false alarms and built-up/water as negatives
+    regs = [r for r in (p.get("regions") or TRAIN_REGIONS)
+            if os.path.exists(os.path.join(inventory.workdir(cfg, r), "region.poly"))]
 
     def region_tiles(r):
         geom = inventory.read_poly(open(os.path.join(inventory.workdir(cfg, r), "region.poly")).read())
         return coarse.tiles(geom, float(cfg.get("ground_tile_km", 20)))
 
+    def guarded(what, fn):
+        try:
+            return fn()
+        except Exception as e:                                          # noqa: BLE001
+            if type(e).__name__ == "Cancelled":
+                raise
+            job.log(f"{what}: {type(e).__name__}: {str(e)[:200]}")
+            job.step(fehler=1)
+            return None
+
+    plan_train, plan_calib, seen = [], [], set()
+    for r in regs:
+        tr, ca = pick_tiles(con, r, region_tiles(r), int(p.get("tiles_pv", 12)), int(p.get("tiles_rand", 4)),
+                            n_calib=int(p.get("tiles_calib", 3)))
+        plan_train += [(r, t) for t in tr if t["id"] not in seen]       # border tiles belong to one region only
+        seen |= {t["id"] for t in tr}
+        plan_calib += [(r, t) for t in ca if t["id"] not in seen]
+        seen |= {t["id"] for t in ca}
+
     if "features" in steps:
-        regs = p.get("regions") or TRAIN_REGIONS
-        plan = []
-        for r in regs:
-            if not os.path.exists(os.path.join(inventory.workdir(cfg, r), "region.poly")):
-                job.log(f"{r}: keine Region (region.poly) – übersprungen")
-                continue
-            ts = pick_tiles(con, r, region_tiles(r), int(p.get("tiles_pv", 12)), int(p.get("tiles_rand", 4)))
-            plan += [(r, t) for t in ts]
-        job.total, job.done = len(plan), 0
-        job.log(f"Merkmale {start} – {end}: {len(plan)} Kacheln in {len(regs)} Regionen (Sentinel-2 und Sentinel-1, lokal)")
+        job.total, job.done = len(plan_train), 0
+        job.log(f"Merkmale {start} – {end}: {len(plan_train)} Kacheln in {len(regs)} Regionen (Sentinel-2 und -1, lokal)")
         rng = np.random.default_rng(0)
-        for r, t in plan:
-            f = os.path.join(base, "train", r, t["id"] + ".npz")
+        for r, t in plan_train:
+            f = os.path.join(base, f"train-{version}", r, t["id"] + ".npz")
             if os.path.exists(f):
                 job.step()
                 continue
             job.check_cancel()
             t0 = time.time()
-            try:
-                g = local_s2.grid(t["bbox"])
-                feat, _, info = stack(g, t["bbox"], start, end, cfg, None, job.check_cancel)
-                lab = label_raster(con, g, t["bbox"], start)
-                X, y, kind = sample(feat, lab, rng)
-            except Exception as e:                                          # noqa: BLE001
-                if type(e).__name__ == "Cancelled":
-                    raise
-                job.log(f"{r} {t['id']}: {type(e).__name__}: {str(e)[:200]}")
-                job.step(fehler=1)
+            out = guarded(f"{r} {t['id']}", lambda: tile_arrays(con, t, start, end, cfg, job.check_cancel, True))
+            if out is None:
                 continue
+            feat, eu, lab, valid, info = out
+            X, y, kind = sample(feat, lab, rng)
             os.makedirs(os.path.dirname(f), exist_ok=True)
             np.savez_compressed(f + ".part.npz", X=X, y=y, kind=kind)
             os.replace(f + ".part.npz", f)
             job.step(kacheln=1)
             if job.done <= 2 or job.done % 10 == 0:
-                job.log(f"{r} {t['id']}: {int(y.sum())} PV-Pixel, {len(y)} Zeilen, S1 {info.get('s1_szenen')} Szenen, "
-                        f"{(time.time() - t0) / 60:.1f} min")
+                job.log(f"{r} {t['id']}: {int(y.sum())} PV, {int((kind == 4).sum())} Eurac-Fehlalarme, "
+                        f"{int((kind == 5).sum())} bebaut/Wasser, S1 {info.get('s1_szenen')} Szenen, {(time.time() - t0) / 60:.1f} min")
 
     if "train" in steps:
-        import glob
-        import joblib
-        files = sorted(glob.glob(os.path.join(base, "train", "*", "*.npz")))
+        files = sorted(glob.glob(os.path.join(base, f"train-{version}", "*", "*.npz")))
         if not files:
             raise RuntimeError("keine Trainingsmerkmale – zuerst Schritt 'features'")
         parts = [np.load(f) for f in files]
@@ -302,61 +369,64 @@ def run(job, cfg: dict):
         groups = np.concatenate([np.full(len(q["y"]), i) for i, q in enumerate(parts)])
         job.log(f"Training: {len(files)} Kacheln, {len(y)} Zeilen, {int(y.sum())} PV")
         m = train(X, y, kind, groups)
-        name = name or f"grob-s1s2-{time.strftime('%Y-%m-%d')}.joblib"
-        m["report"].update(month=month, tiles=len(files), regions=sorted({os.path.basename(os.path.dirname(f)) for f in files}))
+        name = name or f"grob-s1s2-{version}-{time.strftime('%Y-%m-%d')}.joblib"
+        m["report"].update(month=month, tiles=len(files), version=version,
+                           regions=sorted({os.path.basename(os.path.dirname(f)) for f in files}))
         joblib.dump(m, os.path.join(model_dir(cfg), name))
-        json.dump(m["report"], open(os.path.join(model_dir(cfg), name.replace(".joblib", ".json")), "w"), indent=1)
         _models.pop(name, None)
-        job.log(f"Modell {name}: AUC {m['report']['auc_val']} (nur Radar {m['report']['auc_val_radar_only']}), "
-                f"Schwelle {m['threshold']}, F1 {m['report']['f1_val']}")
+        job.log(f"Modell {name}: AUC {m['report']['auc_val']} (nur Radar {m['report']['auc_val_radar_only']})")
 
-    if "eval" in steps:
-        if not name:
-            cands = sorted(f for f in os.listdir(model_dir(cfg)) if f.startswith("grob-s1s2-") and f.endswith(".joblib"))
-            if not cands:
-                raise RuntimeError("kein eigenes Grobsuch-Modell – zuerst Schritt 'train'")
-            name = cands[-1]
+    if not name and any(s_ in steps for s_ in ("calib", "eval")):
+        cands = sorted(f for f in os.listdir(model_dir(cfg)) if f.startswith(f"grob-s1s2-{version}-") and f.endswith(".joblib"))
+        if not cands:
+            raise RuntimeError("kein eigenes Grobsuch-Modell – zuerst Schritt 'train'")
+        name = cands[-1]
+
+    def full_tiles(plan, folder):
         m = load(name, cfg)
-        thr = float(p.get("threshold") or m["threshold"])
-        regs = p.get("eval_regions") or EVAL_REGIONS
-        plan = [(r, t) for r in regs for t in region_tiles(r)]
-        if p.get("max_tiles"):
-            plan = plan[: int(p["max_tiles"])]
-        job.total, job.done = len(plan), 0
-        job.log(f"Auswertung {name} (Schwelle {thr}) gegen Eurac: {len(plan)} Kacheln in {', '.join(regs)}")
-        tot = {"eigen": {}, "eurac": {}, "eigen_nur_radar": {}}
-        ed = os.path.join(base, "eval", name.replace(".joblib", ""))
-        os.makedirs(ed, exist_ok=True)
         for r, t in plan:
-            f = os.path.join(ed, f"{r}_{t['id']}.json")
+            f = os.path.join(folder, f"{r}_{t['id']}.npz")
             if not os.path.exists(f):
                 job.check_cancel()
-                try:
-                    g = local_s2.grid(t["bbox"])
-                    feat, med, _ = stack(g, t["bbox"], start, end, cfg, None, job.check_cancel)
-                    lab = label_raster(con, g, t["bbox"], start)
-                    valid = np.isfinite(med[0]) & np.isfinite(feat[len(S2_FEATURES)])
-                    own = local_s2.opening(np.nan_to_num(predict_proba(m, feat)) >= thr).astype(bool)
-                    rad = feat.copy()
-                    rad[:len(S2_FEATURES)] = np.nan
-                    own_r = local_s2.opening(np.nan_to_num(predict_proba(m, rad)) >= thr).astype(bool)
-                    eu = local_s2.eurac(med, cfg).astype(bool)
-                    res = {"eigen": compare(own, lab, valid), "eurac": compare(eu, lab, valid),
-                           "eigen_nur_radar": compare(own_r, lab, valid)}
-                except Exception as e:                                      # noqa: BLE001
-                    if type(e).__name__ == "Cancelled":
-                        raise
-                    job.log(f"{r} {t['id']}: {type(e).__name__}: {str(e)[:200]}")
-                    job.step(fehler=1)
+                out = guarded(f"{r} {t['id']}", lambda: tile_arrays(con, t, start, end, cfg, job.check_cancel, False))
+                if out is None:
                     continue
-                json.dump(res, open(f, "w"))
-            res = json.load(open(f))
-            for k in tot:
-                for a, v in res[k].items():
-                    tot[k][a] = round(tot[k].get(a, 0) + v, 1)
+                feat, eu, lab, valid, _ = out
+                save_tile(f, predict_proba(m, feat), eu, lab, valid)
             job.step(kacheln=1)
-        for k, v in tot.items():
-            rec = v.get("gefunden", 0) / max(v.get("anlagen", 0), 1)
-            job.log(f"{k}: {v.get('gefunden', 0)}/{v.get('anlagen', 0)} Anlagen gefunden ({rec:.0%}), "
-                    f"{v.get('fehlfunde', 0)} Fehlfunde ({v.get('fehlfunde_ha', 0)} ha)")
-        json.dump(tot, open(os.path.join(ed, "summe.json"), "w"), indent=1)
+
+    if "calib" in steps:
+        folder = os.path.join(base, "calib", name.replace(".joblib", ""))
+        job.total, job.done = len(plan_calib), 0
+        job.log(f"Eichung {name}: {len(plan_calib)} ganze Kacheln aus den Trainingsregionen (nicht im Training)")
+        full_tiles(plan_calib, folder)
+        tot = sweep(sorted(glob.glob(os.path.join(folder, "*.npz"))), THRESHOLDS)
+        thr = choose_threshold(tot)
+        m = load(name, cfg)
+        m["threshold"] = thr
+        m["report"]["eichung"] = {"schwelle": thr, "eurac": tot["eurac"], "eigen": tot[f"{thr:.3f}"]}
+        joblib.dump(m, os.path.join(model_dir(cfg), name))
+        json.dump({"report": m["report"], "sweep": tot}, open(os.path.join(model_dir(cfg), name.replace(".joblib", ".json")), "w"), indent=1)
+        e, o = tot["eurac"], tot[f"{thr:.3f}"]
+        job.log(f"Eichung: Schwelle {thr}: eigen {o['gefunden']}/{o['anlagen']} Anlagen, {o['fehlfunde']} Fehlfunde – "
+                f"Eurac {e['gefunden']}/{e['anlagen']}, {e['fehlfunde']} Fehlfunde")
+
+    if "eval" in steps:
+        m = load(name, cfg)
+        thr = float(p.get("threshold") or m["threshold"])
+        eregs = p.get("eval_regions") or EVAL_REGIONS
+        plan = [(r, t) for r in eregs for t in region_tiles(r)]
+        if p.get("max_tiles"):
+            plan = plan[: int(p["max_tiles"])]
+        folder = os.path.join(base, "eval", name.replace(".joblib", ""))
+        job.total, job.done = len(plan), 0
+        job.log(f"Auswertung {name} (Schwelle {thr}) gegen Eurac: {len(plan)} Kacheln in {', '.join(eregs)}")
+        full_tiles(plan, folder)
+        ths = sorted({thr, 0.9, 0.95, 0.98, 0.99})
+        tot = sweep(sorted(glob.glob(os.path.join(folder, "*.npz"))), ths)
+        json.dump(tot, open(os.path.join(folder, "summe.json"), "w"), indent=1)
+        for k in ["eurac"] + [f"{t:.3f}" for t in ths]:
+            v = tot.get(k, {})
+            job.log(f"{'Eurac' if k == 'eurac' else 'eigen ' + k}: {v.get('gefunden', 0)}/{v.get('anlagen', 0)} Anlagen "
+                    f"({v.get('gefunden', 0) / max(v.get('anlagen', 0), 1):.0%}), {v.get('fehlfunde', 0)} Fehlfunde "
+                    f"({v.get('fehlfunde_ha', 0)} ha)")

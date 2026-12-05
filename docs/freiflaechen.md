@@ -343,6 +343,15 @@ Voreinstellung 8.000) gegen eine Schätzung und bucht die Kosten fertiger und fe
     eigenes Modell nur mit Radar und Eurac nebeneinander (gefundene Anlagen ≥ 0,5 ha, Fehlfunde ohne Anlage in der Nähe).
   - Auftragstyp `ground_coarse_model`, Schritte `features`, `train`, `eval`. In der Grobsuche schaltet
     `ground_scan_model: <Modelldatei>` das eigene Modell ein; Standard bleibt `eurac`, bis die Auswertung den Gewinn zeigt.
+  - **Erster Lauf (05.12.2026, Modell v1): schlechter als Eurac.** Training AUC 0,99 auf Pixeln, aber in Brandenburg
+    (Zwischenstand 46 von 104 Kacheln): eigen 412/437 Anlagen gefunden (94 %), 3 981 Fehlfunde; Eurac 421/437 (96 %),
+    1 332 Fehlfunde; nur Radar 365/437 (84 %), 55 045 Fehlfunde – unbrauchbar. Ursachen: Schwelle am Trainingsverhältnis
+    (jedes sechste Pixel PV) statt an ganzen Kacheln geeicht; kaum schwierige Gegenbeispiele. Auswertung abgebrochen
+    (Entscheidung Christoph: nachbessern).
+  - **v2:** zusätzliche Gegenbeispiele – Eurac-Funde ohne bekannte Anlage (dessen typische Fehlalarme, doppelt gewichtet) und
+    WorldCover bebaut/Wasser –, mehr Zufallspixel; neuer Schritt `calib`: ganze Kacheln der Trainingsregionen, die nicht im
+    Training sind (3 je Region), Schwelle = niedrigste, bei der die Fehlfunde nicht über Eurac liegen. Die Auswertung speichert
+    die Wahrscheinlichkeiten je Kachel, Schwellen lassen sich nachträglich durchprobieren.
 - Die Radar-Rückschau und die Flanken laufen danach ebenfalls lokal über `local_s1.py` (noch nicht umgesetzt).
 - Korrektur zum Probelauf: Die Earth-Search-COGs sind schon harmonisiert, obwohl ihre Metadaten noch den Offset −1000
   nennen (Blau im Sommer um 500, nicht 1500). Das Modell bekommt die harmonisierten Werte wie auf CDSE; der Offset wird nur

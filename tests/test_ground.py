@@ -1458,3 +1458,27 @@ def test_coarse_model_train_compare_and_scan(tmp_path, monkeypatch):
     monkeypatch.setattr(cm, "stack", lambda *a, **k: (f, f[:10], {"s1_szenen": 5}))
     pv, info = cm.scan(g, None, "2026-07-01", "2026-10-01", f[:10], "grob-test.joblib", {})
     assert info["s1_szenen"] == 5 and np.nansum(pv) > 1500 and np.nansum(pv[:15]) == 0
+
+
+def test_coarse_model_kinds_sweep_and_threshold(con, tmp_path):
+    from pvmapper.ground import coarse_model as cm, grw
+    grw.schema(con)
+    store.upsert(con, [_row("ff-pl-osm-w1", geom_zaun=sq(17.700, 52.400, 200))])
+    bbox = [17.69, 52.39, 17.72, 52.41]
+    g = local_s2.grid(bbox)
+    eu = np.zeros((g["height"], g["width"]), bool)
+    eu[5:15, 5:15] = True                                                 # Eurac false alarm far from the plant
+    wc = np.full(eu.shape, 10, np.float32)
+    wc[100:110, 5:15] = 50                                                # built-up
+    lab = cm.label_raster(con, g, bbox, "2026-07-01", eu, wc)
+    assert (lab == 4).sum() == 100 and (lab == 5).sum() == 100 and (lab == 1).sum() > 300
+    # sweep: a tile where p = 0.9 on the plant and 0.6 on the false alarm
+    prob = np.zeros(eu.shape, np.float32)
+    prob[lab == 1] = 0.9
+    prob[eu] = 0.6
+    cm.save_tile(str(tmp_path / "t.npz"), prob, eu, lab, np.ones_like(eu))
+    tot = cm.sweep([str(tmp_path / "t.npz")], [0.5, 0.7, 0.95])
+    assert tot["eurac"]["gefunden"] == 0 and tot["eurac"]["fehlfunde"] == 1
+    assert tot["0.500"]["gefunden"] == 1 and tot["0.500"]["fehlfunde"] == 1
+    assert tot["0.700"]["gefunden"] == 1 and tot["0.700"]["fehlfunde"] == 0 and tot["0.950"]["gefunden"] == 0
+    assert cm.choose_threshold(tot) == 0.5                                 # lowest threshold at Eurac's false-alarm level
