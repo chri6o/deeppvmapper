@@ -278,6 +278,30 @@ def choose_threshold(tot: dict) -> float:
     return ok[0] if ok else ts[-1]
 
 
+def combos(own_files: dict, epv_files: dict, own_thr: float, epv_thr: float = 0.3) -> dict:
+    """totals for combinations of the three detectors over tiles saved by both runs: either Eurac or EarthPV (more found),
+    both (fewer false alarms), two of three, and the mean of own and EarthPV probability"""
+    tot: dict = {}
+    for key in sorted(set(own_files) & set(epv_files)):
+        a, b = np.load(own_files[key]), np.load(epv_files[key])
+        h, w = (int(v) for v in a["shape"])
+        valid = np.unpackbits(a["valid"])[: h * w].reshape(h, w).astype(bool)
+        eu = np.unpackbits(a["eurac"])[: h * w].reshape(h, w).astype(bool)
+        po = np.where(a["prob"] < 255, a["prob"] / 250, np.nan)
+        pe = np.where(b["prob"] < 255, b["prob"] / 250, np.nan)
+        own = local_s2.opening(np.nan_to_num(po) >= own_thr).astype(bool)
+        epv = local_s2.opening(np.nan_to_num(pe) >= epv_thr).astype(bool)
+        lab = a["lab"]
+        res = {"eurac_oder_earthpv": compare(eu | epv, lab, valid), "eurac_und_earthpv": compare(eu & epv, lab, valid),
+               "zwei_von_drei": compare((eu.astype(int) + epv + own) >= 2, lab, valid),
+               "mittel_eigen_earthpv": compare(local_s2.opening(np.nan_to_num((po + pe) / 2) >= (own_thr + epv_thr) / 2)
+                                               .astype(bool), lab, valid)}
+        for k, v in res.items():
+            for m, x in v.items():
+                tot.setdefault(k, {})[m] = round(tot.setdefault(k, {}).get(m, 0) + x, 1)
+    return tot
+
+
 THRESHOLDS = [round(x, 3) for x in list(np.arange(0.5, 0.95, 0.05)) + list(np.arange(0.95, 0.996, 0.005))]
 
 
@@ -467,9 +491,13 @@ def run(job, cfg: dict):
             job.step(kacheln=1)
         ths = [0.1, 0.2, 0.3, 0.4, 0.5, 0.7]
         tot = sweep(sorted(glob.glob(os.path.join(folder, "*.npz"))), ths)
+        own_f = {os.path.basename(f): f for f in glob.glob(os.path.join(ref_dir, "*.npz"))}
+        epv_f = {os.path.basename(f): f for f in glob.glob(os.path.join(folder, "*.npz"))}
+        tot.update(combos(own_f, epv_f, float(load(name, cfg)["threshold"])))
         json.dump(tot, open(os.path.join(folder, "summe.json"), "w"), indent=1)
-        for k in ["eurac"] + [f"{t_:.3f}" for t_ in ths]:
+        for k in ["eurac"] + [f"{t_:.3f}" for t_ in ths] + ["eurac_oder_earthpv", "eurac_und_earthpv", "zwei_von_drei",
+                                                         "mittel_eigen_earthpv"]:
             v = tot.get(k, {})
-            job.log(f"{'Eurac' if k == 'eurac' else 'EarthPV ' + k}: {v.get('gefunden', 0)}/{v.get('anlagen', 0)} Anlagen "
+            job.log(f"{'Eurac' if k == 'eurac' else ('EarthPV ' if k[0].isdigit() else '') + k}: {v.get('gefunden', 0)}/{v.get('anlagen', 0)} Anlagen "
                     f"({v.get('gefunden', 0) / max(v.get('anlagen', 0), 1):.0%}), {v.get('fehlfunde', 0)} Fehlfunde "
                     f"({v.get('fehlfunde_ha', 0)} ha)")

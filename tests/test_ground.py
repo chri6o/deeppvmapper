@@ -1504,3 +1504,24 @@ def test_earthpv_composite_scale(monkeypatch):
     comp = ep.composite(g, None, "2026-07-01", "2026-10-01", {"ground_earthpv_items": 3})
     assert comp.dtype == np.uint16 and comp.shape[0] == 10
     assert int(comp[0, 0, 0]) == 1550                                     # median of 1500 (3 Aug) and 1600 (17 Aug)
+
+
+def test_coarse_model_combos(tmp_path):
+    from pvmapper.ground import coarse_model as cm
+    lab = np.zeros((60, 60), np.uint8)
+    lab[5:15, 5:15] = 1                                                   # plant A: only Eurac finds it
+    lab[30:40, 30:40] = 1                                                 # plant B: only EarthPV finds it
+    eu = np.zeros_like(lab, bool)
+    eu[5:15, 5:15] = True
+    eu[45:55, 5:15] = True                                                # Eurac false alarm
+    pe = np.zeros(lab.shape, np.float32)
+    pe[30:40, 30:40] = 0.9
+    po = np.zeros(lab.shape, np.float32)
+    po[5:15, 5:15] = 0.9
+    ones = np.ones_like(eu)
+    cm.save_tile(str(tmp_path / "own.npz"), po, eu, lab, ones)
+    cm.save_tile(str(tmp_path / "epv.npz"), pe, eu, lab, ones)
+    t = cm.combos({"k": str(tmp_path / "own.npz")}, {"k": str(tmp_path / "epv.npz")}, 0.5)
+    assert t["eurac_oder_earthpv"]["gefunden"] == 2 and t["eurac_oder_earthpv"]["fehlfunde"] == 1
+    assert t["eurac_und_earthpv"]["gefunden"] == 0 and t["eurac_und_earthpv"]["fehlfunde"] == 0
+    assert t["zwei_von_drei"]["gefunden"] == 1 and t["zwei_von_drei"]["fehlfunde"] == 0     # A: Eurac + own
