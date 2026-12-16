@@ -1482,3 +1482,25 @@ def test_coarse_model_kinds_sweep_and_threshold(con, tmp_path):
     assert tot["0.500"]["gefunden"] == 1 and tot["0.500"]["fehlfunde"] == 1
     assert tot["0.700"]["gefunden"] == 1 and tot["0.700"]["fehlfunde"] == 0 and tot["0.950"]["gefunden"] == 0
     assert cm.choose_threshold(tot) == 0.5                                 # lowest threshold at Eurac's false-alarm level
+
+
+def test_earthpv_composite_scale(monkeypatch):
+    """EarthPV composite: least-cloudy scenes, SCL 4–7, +1000 where Earth Search removed the offset, median"""
+    from pvmapper.ground import earthpv as ep
+    items = [{"id": f"S2A_33UXU_202608{d:02d}_1_L2A", "properties": {"datetime": f"2026-08-{d:02d}T10:00:00Z", "eo:cloud_cover": c,
+                                                                     "earthsearch:boa_offset_applied": off},
+              "assets": {k: {"href": f"{k}|{d}"} for k in local_s2.BANDS + ["scl"]}}
+             for d, c, off in ((3, 5, True), (10, 50, True), (17, 1, False), (24, 59, True))]
+    monkeypatch.setattr(ep.local_s2, "search", lambda *a, **k: items)
+
+    def fake_read(href, g, tries=4, **kw):
+        name, d = href.split("|")
+        h, w = g["height"], g["width"]
+        if name == "scl":
+            return np.full((h, w), 9 if d == "10" else 4, np.uint8)        # 10 Aug cloudy
+        return np.full((h, w), 500 if d != "17" else 1600, np.uint16)       # 17 Aug: offset still in the data
+    monkeypatch.setattr(ep.local_s2, "read_retry", fake_read)
+    g = local_s2.grid([17.70, 52.40, 17.72, 52.41])
+    comp = ep.composite(g, None, "2026-07-01", "2026-10-01", {"ground_earthpv_items": 3})
+    assert comp.dtype == np.uint16 and comp.shape[0] == 10
+    assert int(comp[0, 0, 0]) == 1550                                     # median of 1500 (3 Aug) and 1600 (17 Aug)

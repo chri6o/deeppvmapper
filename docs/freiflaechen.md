@@ -352,6 +352,14 @@ Voreinstellung 8.000) gegen eine Schätzung und bucht die Kosten fertiger und fe
     WorldCover bebaut/Wasser –, mehr Zufallspixel; neuer Schritt `calib`: ganze Kacheln der Trainingsregionen, die nicht im
     Training sind (3 je Region), Schwelle = niedrigste, bei der die Fehlfunde nicht über Eurac liegen. Die Auswertung speichert
     die Wahrscheinlichkeiten je Kachel, Schwellen lassen sich nachträglich durchprobieren.
+- **EarthPV als dritter Kandidat** (Entscheidung Christoph, 16.12.2026: im Brandenburg-Vergleich testen). Open Energy
+  Transition, github.com/open-energy-transition/earthpv, Alpha. Segmentierungsmodell v28 (ResNet-50 + UNet, Fenster 224 px
+  à 10 m, Gewichte CC BY 4.0), trainiert auf OSM-Solarflächen u. a. in Deutschland; Eingabe: Median der 12 wolkenärmsten
+  Sentinel-2-Szenen, Rohwerte mit +1000-Offset ÷ 10 000 (Earth Search hat den Offset entfernt, STAC-Eigenschaft
+  `earthsearch:boa_offset_applied` – er wird wieder addiert), Schwelle 0,3. `pvmapper/ground/earthpv.py` baut die
+  Zusammensetzung, `tools/earthpv_infer.py` rechnet in einer eigenen Umgebung (torch, terratorch, earthpv;
+  `ground_earthpv_python`, `ground_earthpv_checkpoint`). Auftragstyp `ground_coarse_model`, Schritt `earthpv`: dieselben
+  Brandenburg-Kacheln, Kennzeichnungen und Eurac-Ergebnis aus dem Lauf des eigenen Modells, Schwellen 0,1–0,7.
 - Die Radar-Rückschau und die Flanken laufen danach ebenfalls lokal über `local_s1.py` (noch nicht umgesetzt).
 - Korrektur zum Probelauf: Die Earth-Search-COGs sind schon harmonisiert, obwohl ihre Metadaten noch den Offset −1000
   nennen (Blau im Sommer um 500, nicht 1500). Das Modell bekommt die harmonisierten Werte wie auf CDSE; der Offset wird nur

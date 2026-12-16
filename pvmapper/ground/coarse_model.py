@@ -295,7 +295,7 @@ def tile_arrays(con, t: dict, start: str, end: str, cfg: dict, cancel, with_kind
 
 
 def run(job, cfg: dict):
-    """job kind 'ground_coarse_model': params step (features | train | calib | eval | all), month (window end, default
+    """job kind 'ground_coarse_model': params step (features | train | calib | eval | all | earthpv), month (window end, default
     2026-09), regions / eval_regions, tiles_pv / tiles_rand / tiles_calib per region, model, max_tiles (eval)"""
     import glob
     import joblib
@@ -376,7 +376,7 @@ def run(job, cfg: dict):
         _models.pop(name, None)
         job.log(f"Modell {name}: AUC {m['report']['auc_val']} (nur Radar {m['report']['auc_val_radar_only']})")
 
-    if not name and any(s_ in steps for s_ in ("calib", "eval")):
+    if not name and any(s_ in steps for s_ in ("calib", "eval", "earthpv")):
         cands = sorted(f for f in os.listdir(model_dir(cfg)) if f.startswith(f"grob-s1s2-{version}-") and f.endswith(".joblib"))
         if not cands:
             raise RuntimeError("kein eigenes Grobsuch-Modell – zuerst Schritt 'train'")
@@ -428,5 +428,48 @@ def run(job, cfg: dict):
         for k in ["eurac"] + [f"{t:.3f}" for t in ths]:
             v = tot.get(k, {})
             job.log(f"{'Eurac' if k == 'eurac' else 'eigen ' + k}: {v.get('gefunden', 0)}/{v.get('anlagen', 0)} Anlagen "
+                    f"({v.get('gefunden', 0) / max(v.get('anlagen', 0), 1):.0%}), {v.get('fehlfunde', 0)} Fehlfunde "
+                    f"({v.get('fehlfunde_ha', 0)} ha)")
+
+    if "earthpv" in steps:                     # EarthPV on the evaluation tiles, labels and Eurac from the own model's run
+        from . import earthpv
+        eregs = p.get("eval_regions") or EVAL_REGIONS
+        plan = [(r, t) for r in eregs for t in region_tiles(r)]
+        if p.get("max_tiles"):
+            plan = plan[: int(p["max_tiles"])]
+        ref_dir = os.path.join(base, "eval", name.replace(".joblib", ""))
+        folder = os.path.join(base, "eval", "earthpv-" + (p.get("earthpv_version") or "v28"))
+        job.total, job.done = len(plan), 0
+        job.log(f"EarthPV auf {len(plan)} Kacheln ({', '.join(eregs)}); Kennzeichnungen und Eurac aus {os.path.basename(ref_dir)}")
+        for r, t in plan:
+            f = os.path.join(folder, f"{r}_{t['id']}.npz")
+            ref = os.path.join(ref_dir, f"{r}_{t['id']}.npz")
+            if not os.path.exists(f):
+                if not os.path.exists(ref):
+                    job.log(f"{r} {t['id']}: keine Vergleichskachel des eigenen Modells – übersprungen")
+                    job.step(fehler=1)
+                    continue
+                job.check_cancel()
+                out = guarded(f"{r} {t['id']}", lambda: earthpv.tile_prob(t, start, end, cfg, job.check_cancel))
+                if out is None:
+                    continue
+                prob, info = out
+                z = np.load(ref)
+                h, w = (int(v) for v in z["shape"])
+                if prob.shape != (h, w):
+                    job.log(f"{r} {t['id']}: anderes Raster {prob.shape} statt {(h, w)} – übersprungen")
+                    job.step(fehler=1)
+                    continue
+                save_tile(f, prob, np.unpackbits(z["eurac"])[: h * w].reshape(h, w).astype(bool), z["lab"],
+                          np.unpackbits(z["valid"])[: h * w].reshape(h, w).astype(bool))
+                if job.done < 2:
+                    job.log(f"{r} {t['id']}: lesen {info['lesen_s']} s, Modell {info['modell_s']} s")
+            job.step(kacheln=1)
+        ths = [0.1, 0.2, 0.3, 0.4, 0.5, 0.7]
+        tot = sweep(sorted(glob.glob(os.path.join(folder, "*.npz"))), ths)
+        json.dump(tot, open(os.path.join(folder, "summe.json"), "w"), indent=1)
+        for k in ["eurac"] + [f"{t_:.3f}" for t_ in ths]:
+            v = tot.get(k, {})
+            job.log(f"{'Eurac' if k == 'eurac' else 'EarthPV ' + k}: {v.get('gefunden', 0)}/{v.get('anlagen', 0)} Anlagen "
                     f"({v.get('gefunden', 0) / max(v.get('anlagen', 0), 1):.0%}), {v.get('fehlfunde', 0)} Fehlfunde "
                     f"({v.get('fehlfunde_ha', 0)} ha)")
