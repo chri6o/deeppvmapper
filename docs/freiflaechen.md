@@ -360,6 +360,20 @@ Voreinstellung 8.000) gegen eine Schätzung und bucht die Kosten fertiger und fe
   Zusammensetzung, `tools/earthpv_infer.py` rechnet in einer eigenen Umgebung (torch, terratorch, earthpv;
   `ground_earthpv_python`, `ground_earthpv_checkpoint`). Auftragstyp `ground_coarse_model`, Schritt `earthpv`: dieselben
   Brandenburg-Kacheln, Kennzeichnungen und Eurac-Ergebnis aus dem Lauf des eigenen Modells, Schwellen 0,1–0,7.
+- **Brandenburg-Vergleich, alle 104 Kacheln (17.12.2026)**, 1 146 bekannte Anlagen ≥ 0,5 ha, Fenster 07–09/2026:
+
+  | Verfahren | gefunden | Fehlfunde |
+  |---|---|---|
+  | Eurac | 1 085 (95 %) | 3 752 (3 029 ha) |
+  | EarthPV v28, Schwelle 0,3 | 1 076 (94 %) | 3 274 (3 469 ha) |
+  | eigenes Modell v2, 0,7 / 0,9 / 0,95 | 91 % / 85 % / 82 % | 16 740 / 2 772 / 749 |
+  | Eurac oder EarthPV | 1 109 (97 %) | 5 699 |
+  | Eurac und EarthPV | 1 050 (92 %) | 1 311 |
+  | zwei von drei (Eurac, EarthPV, eigen 0,7) | 1 084 (95 %) | 1 424 (1 631 ha) |
+
+  Das eigene Modell allein schlägt Eurac bei keiner Schwelle (überträgt sich nicht auf eine neue Region). „Zwei von drei“
+  findet so viele Anlagen wie Eurac bei 62 % weniger Fehlfunden. „Fehlfunde“ enthalten auch echte, nicht kartierte Anlagen
+  und bei EarthPV große Dachanlagen.
 - Die Radar-Rückschau und die Flanken laufen danach ebenfalls lokal über `local_s1.py` (noch nicht umgesetzt).
 - Korrektur zum Probelauf: Die Earth-Search-COGs sind schon harmonisiert, obwohl ihre Metadaten noch den Offset −1000
   nennen (Blau im Sommer um 500, nicht 1500). Das Modell bekommt die harmonisierten Werte wie auf CDSE; der Offset wird nur
