@@ -76,6 +76,8 @@ def predict(comp: np.ndarray, cfg: dict, timeout_s: int = 1800) -> np.ndarray:
         i, o = os.path.join(d, "in.npy"), os.path.join(d, "out.npy")
         np.save(i, comp)
         env = dict(os.environ)
+        if not cfg.get("ground_earthpv_gpu"):         # CPU: 0.1 s per window, about a minute per tile; keeps the GPU free
+            env.update(CUDA_VISIBLE_DEVICES="", HIP_VISIBLE_DEVICES="")
         if cfg.get("ground_earthpv_gfx"):              # ROCm: e.g. 11.0.0 for a Radeon RX 7600 (gfx1102) on older wheels
             env["HSA_OVERRIDE_GFX_VERSION"] = str(cfg["ground_earthpv_gfx"])
         r = subprocess.run([py, "-I", os.path.abspath(script), ckpt, i, o], capture_output=True, text=True,
