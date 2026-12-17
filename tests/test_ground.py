@@ -1525,3 +1525,32 @@ def test_coarse_model_combos(tmp_path):
     assert t["eurac_oder_earthpv"]["gefunden"] == 2 and t["eurac_oder_earthpv"]["fehlfunde"] == 1
     assert t["eurac_und_earthpv"]["gefunden"] == 0 and t["eurac_und_earthpv"]["fehlfunde"] == 0
     assert t["zwei_von_drei"]["gefunden"] == 1 and t["zwei_von_drei"]["fehlfunde"] == 0     # A: Eurac + own
+
+
+def test_chain_eval_vote_rows_and_summary(tmp_path):
+    from pvmapper.ground import chain_eval as ce, coarse_model as cm
+    g = local_s2.grid([17.70, 52.40, 17.72, 52.41])
+    shp = (g["height"], g["width"])
+    lab = np.zeros(shp, np.uint8)
+    lab[10:30, 10:30] = 1                                                 # known plant, found by all three
+    eu = np.zeros(shp, bool)
+    eu[10:30, 10:30] = eu[60:75, 40:60] = True                            # plus a find away from any plant
+    po = np.zeros(shp, np.float32)
+    po[10:30, 10:30] = po[60:75, 40:60] = 0.95
+    pe = np.zeros(shp, np.float32)
+    pe[10:30, 10:30] = 0.9
+    pe[90:100, 90:110] = 0.9                                              # EarthPV alone: no majority
+    ones = np.ones(shp, bool)
+    cm.save_tile(str(tmp_path / "o.npz"), po, eu, lab, ones)
+    cm.save_tile(str(tmp_path / "e.npz"), pe, eu, lab, ones)
+    v, lab2, valid, probs = ce.vote(str(tmp_path / "o.npz"), str(tmp_path / "e.npz"), 0.7)
+    rows = ce.find_rows(v, lab2, valid, probs, g)
+    assert sorted(r["bekannt"] for r in rows) == [False, True]
+    fp = [r for r in rows if not r["bekannt"]][0]
+    assert fp["px"] == 300 and fp["p_earthpv"] == 0 and fp["eurac_anteil"] == 1 and fp["geom"].geom_type == "Polygon"
+    for r in rows:                                                        # the plant recurs, the false find does not
+        r.update(register=False, gebaeude=False, zweitlauf=r["bekannt"])
+    s = ce.summarize(rows)
+    assert s["fehlfunde"] == {"funde": 1, "davon_register": 0, "ohne_register": 1, "davon_gebaeude": 0,
+                              "davon_nur_einmal": 1, "bleiben": 0, "bleiben_ha": 0}
+    assert s["bekannte_anlagen"]["bleiben"] == 1
