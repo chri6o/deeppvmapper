@@ -75,7 +75,11 @@ def predict(comp: np.ndarray, cfg: dict, timeout_s: int = 1800) -> np.ndarray:
     with tempfile.TemporaryDirectory() as d:
         i, o = os.path.join(d, "in.npy"), os.path.join(d, "out.npy")
         np.save(i, comp)
-        r = subprocess.run([py, "-I", os.path.abspath(script), ckpt, i, o], capture_output=True, text=True, timeout=timeout_s)
+        env = dict(os.environ)
+        if cfg.get("ground_earthpv_gfx"):              # ROCm: e.g. 11.0.0 for a Radeon RX 7600 (gfx1102) on older wheels
+            env["HSA_OVERRIDE_GFX_VERSION"] = str(cfg["ground_earthpv_gfx"])
+        r = subprocess.run([py, "-I", os.path.abspath(script), ckpt, i, o], capture_output=True, text=True,
+                           timeout=timeout_s, env=env)
         if r.returncode != 0:
             raise RuntimeError(f"EarthPV: {(r.stderr or r.stdout)[-400:]}")
         p = np.load(o).astype(np.float32) / 255

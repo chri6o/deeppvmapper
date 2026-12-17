@@ -457,6 +457,7 @@ def run(job, cfg: dict):
 
     if "earthpv" in steps:                     # EarthPV on the evaluation tiles, labels and Eurac from the own model's run
         from . import earthpv
+        cfg = dict(cfg, **{f"ground_{k}": p[k] for k in ("earthpv_python", "earthpv_checkpoint", "earthpv_gfx") if p.get(k)})
         eregs = p.get("eval_regions") or EVAL_REGIONS
         plan = [(r, t) for r in eregs for t in region_tiles(r)]
         if p.get("max_tiles"):
