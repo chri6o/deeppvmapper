@@ -22,10 +22,18 @@ def dsn(cfg: dict) -> str:
     return os.environ.get("PVMAPPER_GROUND_DSN") or cfg.get("ground_db") or "postgresql:///pvmapper_ground"
 
 
-def connect(cfg: dict):
+def connect(cfg: dict, tries: int = 20, wait_s: float = 15):
+    """connection with retries: after a restart of PostgreSQL (e.g. a package update at night) resumed jobs wait for it
+    instead of failing (18.12.2026: three jobs lost that way)"""
+    import time
     import psycopg
-    con = psycopg.connect(dsn(cfg), autocommit=True)
-    return con
+    for k in range(tries):
+        try:
+            return psycopg.connect(dsn(cfg), autocommit=True)
+        except psycopg.OperationalError:
+            if k == tries - 1:
+                raise
+            time.sleep(wait_s)
 
 
 _MIGRATED: set = set()
