@@ -388,6 +388,12 @@ Voreinstellung 8.000) gegen eine Schätzung und bucht die Kosten fertiger und fe
   Endliste damit 85 % echt (Ziel 98–99 %). Der Zweitlauf hilft kaum (die übrigen Fehlfunde sind beständige Objekte) und
   kostet echte, neu gebaute Anlagen; der Gebäude-Ausschluss kostet 41 Anlagen (Flächen mit Hofgebäuden verschmolzen →
   Gebäude ausschneiden statt verwerfen). Die 149 übrigen sieht EarthPV mit 0,97 so sicher wie echte Anlagen.
+- **Handprüfung der 147 übrigen Funde (Christoph, 18.12.2026, blind, Satellitenhintergrund):** 49 echte Anlagen (in
+  keiner Quelle), 98 falsch: Dach 44, Acker 30, Brache 16, Wiese 4, Sonstiges 3, Gewächshaus 1. Endliste der Kette damit
+  **89,9 % echt** (872 echt, 98 falsch). Dächer haben niedrige Werte im eigenen Modell (0,56), Acker/Brache/Wiese hohe
+  (0,86–0,91) und sind eher groß. Einfache Regeln: eigenes Modell ≥ 0,85 → 94,9 % echt bei 94 % der Anlagen; ≥ 0,9 → 96,8 %
+  bei 89 %. Nächste Hebel: vollständigere Gebäudeumrisse gegen Dächer; Jahresgang des Vegetationsindex (Sentinel-2-Monats-
+  reihe) gegen Acker, Brache, Wiese.
 - Die Radar-Rückschau und die Flanken laufen danach ebenfalls lokal über `local_s1.py` (noch nicht umgesetzt).
 - Korrektur zum Probelauf: Die Earth-Search-COGs sind schon harmonisiert, obwohl ihre Metadaten noch den Offset −1000
   nennen (Blau im Sommer um 500, nicht 1500). Das Modell bekommt die harmonisierten Werte wie auf CDSE; der Offset wird nur
