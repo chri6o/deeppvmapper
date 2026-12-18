@@ -1565,3 +1565,24 @@ def test_chain_eval_review_rows(con):
     store.upsert(con, rr)
     n = con.execute("SELECT count(*) FROM freiflaeche WHERE quellen->'stichprobe'->>'name' = 'TEST-kette' AND pruefstatus = 'kandidat'").fetchone()[0]
     assert n == 2
+
+
+def test_chain_eval_phenology(monkeypatch):
+    """NDVI amplitude: a field swings, a PV plant stays flat; fence and ring separately"""
+    from pvmapper.ground import chain_eval as ce, history_local as hl
+    rows = [{"geom": sq(13.40, 52.40, 150)}, {"geom": sq(13.42, 52.40, 150)}]
+
+    def fake(fc, start, end, cfg, cancel=None):
+        out = {}
+        for m in range(1, 13):
+            field = [500, 600, 400, 400 + 300 * (m in (5, 6, 7)) * 8, 1500, 900]     # nir high in summer only
+            pv = [600, 600, 600, 900, 1500, 1000]
+            row = []
+            for f in fc["features"][::2]:                                  # fence, ring alternate; the field lies west
+                from shapely.geometry import shape
+                row += [field if shape(f["geometry"]).centroid.x < 13.41 else pv, pv]
+            out[f"2026-{m:02d}-01T00:00:00Z"] = row
+        return json.dumps(out)
+    monkeypatch.setattr(hl, "group_series", fake)
+    ce.phenology(rows, "2025-10-01", "2026-10-01", {})
+    assert rows[0]["ndvi_amp_zaun"] > 0.4 and rows[1]["ndvi_amp_zaun"] < 0.05 and rows[0]["ndvi_monate"] == 12

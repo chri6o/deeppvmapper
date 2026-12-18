@@ -108,6 +108,37 @@ def summarize(rows: list[dict]) -> dict:
     return out
 
 
+def row_id(r: dict, region: str, month: str) -> str:
+    c = r["geom"].centroid
+    return f"ff-{region[:2]}-kette-{month.replace('-', '')}-{abs(round(c.x * 1e4))}-{abs(round(c.y * 1e4))}"
+
+
+def phenology(rows: list[dict], start: str, end: str, cfg: dict, cancel=None) -> None:
+    """NDVI over the months of [start, end) for each row and its ring (history_local: clearest scenes, 20 m): amplitude
+    (90th − 10th percentile of the monthly values), mean, amplitude of the ring. Fields swing with the crop, PV hardly."""
+    from . import history, history_local
+    from .rerank import geometries
+    groups = history.spatial_groups([(i, r["geom"]) for i, r in enumerate(rows)],
+                                    float(cfg.get("ground_history_local_cell_km", 20)), 60)
+    for grp in groups:
+        if cancel:
+            cancel()
+        js = json.loads(history_local.group_series(geometries(grp), start, end, cfg, cancel))
+        for k, (i, _) in enumerate(grp):
+            vals = {"zaun": [], "ring": []}
+            for mon in sorted(js):
+                for part, j in (("zaun", 2 * k), ("ring", 2 * k + 1)):
+                    b = js[mon][j]
+                    if b and b[0] is not None and (b[3] + b[2]) > 0:
+                        vals[part].append((b[3] - b[2]) / (b[3] + b[2]))
+            for part, v in vals.items():
+                if len(v) >= 4:
+                    a = np.array(v)
+                    rows[i][f"ndvi_amp_{part}"] = round(float(np.percentile(a, 90) - np.percentile(a, 10)), 3)
+                    rows[i][f"ndvi_mittel_{part}"] = round(float(a.mean()), 3)
+            rows[i]["ndvi_monate"] = len(vals["zaun"])
+
+
 def review_rows(rows: list[dict], region: str, month: str, name: str) -> list[dict]:
     """the false finds left after the chain as blind sample rows for the review list (Christoph, 18.12.2026: check all)"""
     import hashlib
@@ -116,10 +147,9 @@ def review_rows(rows: list[dict], region: str, month: str, name: str) -> list[di
     left.sort(key=lambda r: hashlib.md5(r["geom"].wkt.encode()).hexdigest())
     out = []
     for nr, r in enumerate(left, 1):
-        c = r["geom"].centroid
         q = {"kette": {k: r[k] for k in ("p_eigen", "p_earthpv", "eurac_anteil", "kompakt", "px")} | {"monat": month},
              "stichprobe": {"name": name, "nr": nr, "weg": "kette"}}
-        out.append({"id": f"ff-{region[:2]}-kette-{month.replace('-', '')}-{abs(round(c.x * 1e4))}-{abs(round(c.y * 1e4))}",
+        out.append({"id": row_id(r, region, month),
                     "land": region[:2].upper(), "region": region, "geom_zaun": r["geom"],
                     "flaeche_zaun_m2": round(geo.ground_area_m2(r["geom"])), "first_seen": month + "-01", "status": "in_betrieb",
                     "typ": "unbekannt", "methode": "s2_polygon", "konfidenz": 0.5, "pruefstatus": "kandidat",
@@ -129,7 +159,9 @@ def review_rows(rows: list[dict], region: str, month: str, name: str) -> list[di
 
 def run(job, cfg: dict):
     """params: region (de-brandenburg), month (2026-09), month2 (second window, e.g. 2026-06), model (own, .joblib),
-    earthpv_version (v28), review (name of a blind sample: the remaining false finds go into the review list)"""
+    earthpv_version (v28), review (name of a blind sample: the remaining false finds go into the review list),
+    merkmale (true: Overture building share for every find; NDVI course of the past 12 months for the remaining false
+    finds and up to `n_bekannt` known plants)"""
     from . import store
     from shapely.strtree import STRtree
     p = job.params
@@ -156,6 +188,12 @@ def run(job, cfg: dict):
     os.makedirs(out_d, exist_ok=True)
     max_share = float(cfg.get("ground_max_building_share", 0.2))
     all_rows = []
+    feats = bool(p.get("merkmale"))
+    if feats:
+        from . import overture
+        release = p.get("overture_release") or overture.latest_release()
+        ocon = overture.connect()
+        job.log(f"Merkmale: Overture {release}, NDVI-Jahresgang")
     for f in files:
         job.check_cancel()
         tid = os.path.basename(f)[len(region) + 1:-4]
@@ -170,6 +208,11 @@ def run(job, cfg: dict):
             tree = STRtree(bld) if bld else None
             for r in rows:
                 r["gebaeude"] = inventory.building_share(r["geom"], bld, tree) > max_share
+            if feats:
+                ob = overture.buildings(tiles[tid]["bbox"], release, os.path.join(out_d, "overture", release, tid + ".npz"), ocon)
+                otree = STRtree(ob) if ob else None
+                for r in rows:
+                    r["ov_gebaeude"] = round(inventory.building_share(r["geom"], ob, otree), 3)
             if month2:
                 o2, e2 = dirs(month2)
                 f2o, f2e = os.path.join(o2, os.path.basename(f)), os.path.join(e2, os.path.basename(f))
@@ -183,15 +226,24 @@ def run(job, cfg: dict):
                 r["kachel"] = tid
         all_rows += rows
         job.step(kacheln=1)
+    if feats:
+        rng = np.random.default_rng(0)
+        rest = [r for r in all_rows if not r["bekannt"] and not r["register"] and not r["gebaeude"]]
+        known = [r for r in all_rows if r["bekannt"] and not r["gebaeude"]]
+        known = [known[i] for i in rng.choice(len(known), min(int(p.get("n_bekannt", 300)), len(known)), replace=False)]
+        y, m = (int(v) for v in end[:7].split("-"))
+        job.log(f"NDVI-Jahresgang: {len(rest)} übrige Funde und {len(known)} bekannte Anlagen")
+        phenology(rest + known, f"{y - 1}-{m:02d}-01", end, cfg, job.check_cancel)
     s = summarize(all_rows)
     json.dump(s, open(os.path.join(out_d, "summe.json"), "w"), indent=1)
-    keys = ["kachel", "bekannt", "register", "gebaeude", "zweitlauf", "px", "p_eigen", "p_earthpv", "eurac_anteil", "kompakt"]
+    keys = ["kachel", "bekannt", "register", "gebaeude", "zweitlauf", "px", "p_eigen", "p_earthpv", "eurac_anteil", "kompakt",
+            "ov_gebaeude", "ndvi_amp_zaun", "ndvi_mittel_zaun", "ndvi_amp_ring", "ndvi_mittel_ring", "ndvi_monate"]
     with open(os.path.join(out_d, "funde.csv"), "w", newline="") as fh:
         w = csv.writer(fh)
-        w.writerow(keys + ["lon", "lat"])
+        w.writerow(keys + ["lon", "lat", "id"])
         for r in all_rows:
             c = r["geom"].centroid
-            w.writerow([r.get(k) for k in keys] + [round(c.x, 5), round(c.y, 5)])
+            w.writerow([r.get(k) for k in keys] + [round(c.x, 5), round(c.y, 5), row_id(r, region, month)])
     for k, d in s.items():
         job.log(f"{k}: " + ", ".join(f"{a} {b}" for a, b in d.items()))
     if p.get("review"):
