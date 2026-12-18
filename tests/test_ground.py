@@ -1554,3 +1554,14 @@ def test_chain_eval_vote_rows_and_summary(tmp_path):
     assert s["fehlfunde"] == {"funde": 1, "davon_register": 0, "ohne_register": 1, "davon_gebaeude": 0,
                               "davon_nur_einmal": 1, "bleiben": 0, "bleiben_ha": 0}
     assert s["bekannte_anlagen"]["bleiben"] == 1
+
+
+def test_chain_eval_review_rows(con):
+    from pvmapper.ground import chain_eval as ce
+    rows = [{"geom": sq(13.40 + i * 0.01, 52.40, 120), "bekannt": i == 0, "register": i == 1, "gebaeude": False, "zweitlauf": True,
+             "px": 144, "p_eigen": 0.8, "p_earthpv": 0.97, "eurac_anteil": 0.7, "kompakt": 0.8} for i in range(4)]
+    rr = ce.review_rows(rows, "de-brandenburg", "2026-09", "TEST-kette")
+    assert len(rr) == 2 and {r["quellen"]["stichprobe"]["nr"] for r in rr} == {1, 2}
+    store.upsert(con, rr)
+    n = con.execute("SELECT count(*) FROM freiflaeche WHERE quellen->'stichprobe'->>'name' = 'TEST-kette' AND pruefstatus = 'kandidat'").fetchone()[0]
+    assert n == 2

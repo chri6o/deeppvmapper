@@ -108,9 +108,28 @@ def summarize(rows: list[dict]) -> dict:
     return out
 
 
+def review_rows(rows: list[dict], region: str, month: str, name: str) -> list[dict]:
+    """the false finds left after the chain as blind sample rows for the review list (Christoph, 18.12.2026: check all)"""
+    import hashlib
+    from .. import geo
+    left = [r for r in rows if not r["bekannt"] and not r["register"] and not r["gebaeude"] and r.get("zweitlauf") is not False]
+    left.sort(key=lambda r: hashlib.md5(r["geom"].wkt.encode()).hexdigest())
+    out = []
+    for nr, r in enumerate(left, 1):
+        c = r["geom"].centroid
+        q = {"kette": {k: r[k] for k in ("p_eigen", "p_earthpv", "eurac_anteil", "kompakt", "px")} | {"monat": month},
+             "stichprobe": {"name": name, "nr": nr, "weg": "kette"}}
+        out.append({"id": f"ff-{region[:2]}-kette-{month.replace('-', '')}-{abs(round(c.x * 1e4))}-{abs(round(c.y * 1e4))}",
+                    "land": region[:2].upper(), "region": region, "geom_zaun": r["geom"],
+                    "flaeche_zaun_m2": round(geo.ground_area_m2(r["geom"])), "first_seen": month + "-01", "status": "in_betrieb",
+                    "typ": "unbekannt", "methode": "s2_polygon", "konfidenz": 0.5, "pruefstatus": "kandidat",
+                    "herkunft": "suche", "split": inventory.split_of(r["geom"]), "quellen": q, "zeitreihe": {month: {"s2": 1.0}}})
+    return out
+
+
 def run(job, cfg: dict):
     """params: region (de-brandenburg), month (2026-09), month2 (second window, e.g. 2026-06), model (own, .joblib),
-    earthpv_version (v28)"""
+    earthpv_version (v28), review (name of a blind sample: the remaining false finds go into the review list)"""
     from . import store
     from shapely.strtree import STRtree
     p = job.params
@@ -175,3 +194,8 @@ def run(job, cfg: dict):
             w.writerow([r.get(k) for k in keys] + [round(c.x, 5), round(c.y, 5)])
     for k, d in s.items():
         job.log(f"{k}: " + ", ".join(f"{a} {b}" for a, b in d.items()))
+    if p.get("review"):
+        from . import store
+        rr = review_rows(all_rows, region, month, p["review"])
+        store.upsert(con, rr)
+        job.log(f"Prüfliste: {len(rr)} Funde als Stichprobe „{p['review']}“ (blind) – im Prüfdialog unter dieser Stichprobe")
