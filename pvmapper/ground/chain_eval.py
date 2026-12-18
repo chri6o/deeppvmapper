@@ -249,6 +249,7 @@ def run(job, cfg: dict):
                 otree = STRtree(ob) if ob else None
                 for r in rows:
                     r["ov_gebaeude"] = round(inventory.building_share(r["geom"], ob, otree), 3)
+                    r["gebaeude"] = r["gebaeude"] or r["ov_gebaeude"] > max_share     # OSM or Overture (98.7 % in BB)
             if month2:
                 o2, e2 = dirs(month2)
                 f2o, f2e = os.path.join(o2, os.path.basename(f)), os.path.join(e2, os.path.basename(f))
