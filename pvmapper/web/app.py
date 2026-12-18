@@ -535,6 +535,23 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
         Image.fromarray(img).save(buf, "JPEG", quality=88)
         return Response(buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
+    @app.get("/api/ground/s2chip/{fid}.jpg")
+    def ground_s2chip(fid: str, when: str = "neu"):
+        """Sentinel-2 cutout of a find, newest clear scene ('neu') or a summer three years ago ('alt') – s2chip.py"""
+        from ..ground import s2chip, store
+        from shapely import wkb
+        if not fid.replace("-", "").replace("_", "").isalnum() or when not in s2chip.WHENS:
+            raise HTTPException(400, "ungültige Kennung")
+        con = store.connect(cfg())
+        r = con.execute("SELECT ST_AsBinary(geom_zaun) FROM freiflaeche WHERE id = %s", [fid]).fetchone()
+        if not r:
+            raise HTTPException(404, "unbekannte Fläche")
+        try:
+            data, date = s2chip.get(cfg(), fid, wkb.loads(bytes(r[0])), when)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        return Response(data, media_type="image/jpeg", headers={"X-Aufnahme": date, "Cache-Control": "max-age=3600"})
+
     @app.get("/api/ground/openeo/jobs")
     def ground_openeo_jobs(limit: int = 30):
         from ..ground import coarse

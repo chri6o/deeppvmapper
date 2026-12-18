@@ -108,7 +108,7 @@ function groundPopup(p) {
     `${q.osm_spaeter ? `<br>Inzwischen in OpenStreetMap kartiert: <a href="https://www.openstreetmap.org/${esc(q.osm_spaeter.id.replace(/^ff-[a-z]+-osm-/, "").replace(/^r/, "relation/").replace(/^w/, "way/"))}" target="_blank" rel="noopener">${esc(q.osm_spaeter.name || q.osm_spaeter.id)}</a>${q.osm_spaeter.start_date ? ", Inbetriebnahme " + esc(q.osm_spaeter.start_date) : ""}` : ""}` +
     (q.osm_name ? `<br><span class="muted">${esc(p.id)}</span>` : "") +
     // blind sample: no recommendation, score or radar – the hand check decides on the imagery alone
-    groundChipHtml(p) +
+    groundChipHtml(p) + groundS2Html(p) +
     (S.gBlind ? `<div class="muted">Stichprobe ${esc(q.stichprobe?.name || "")}, Nr. ${esc(q.stichprobe?.nr ?? "")} – blind: Hintergrund „Satellit“ oder „Sentinel-2“ nutzen, wo das Luftbild älter ist</div>` : groundFineHtml(p)) +
     groundReviewHtml(p);
 }
@@ -150,6 +150,14 @@ function groundChipHtml(p) {
   const src = q.luftbild_quelle === "std" ? "GUGiK 25 cm" : q.luftbild_quelle === "high" ? "GUGiK hochaufgelöst" : "Luftbild";
   return `<div class="gchip"><img src="/api/ground/chip/${encodeURIComponent(p.id)}.jpg" alt="Luftbild-Ausschnitt" loading="lazy" ` +
     `onerror="this.parentNode.style.display='none'"><div class="muted">Luftbild ${esc(q.luftbild_monat)} (${esc(src)}) – Ausschnitt der Luftbild-Prüfung, Fläche rot umrandet</div></div>`;
+}
+function groundS2Html(p) {
+  const id = encodeURIComponent(p.id);
+  const img = (w, t) => `<figure><img src="/api/ground/s2chip/${id}.jpg?when=${w}" alt="Sentinel-2 ${t}" loading="lazy" ` +
+    `onerror="this.parentNode.style.display='none'"><figcaption class="muted">${t}</figcaption></figure>`;
+  return `<div class="gs2">${img("neu", "Sentinel-2 aktuell (klarste Aufnahme der letzten 200 Tage)")}` +
+    `${img("alt", "Sentinel-2 Sommer vor 3 Jahren")}</div>` +
+    `<div class="muted">Fläche rot umrandet. Die Kartenhintergründe sind oft Jahre alt – neue Anlagen zeigt nur das aktuelle Bild.</div>`;
 }
 function groundFineHtml(p) {
   const f = p.quellen?.feinpruefung;

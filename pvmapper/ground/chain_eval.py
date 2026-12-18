@@ -157,6 +157,25 @@ def review_rows(rows: list[dict], region: str, month: str, name: str) -> list[di
     return out
 
 
+REOPEN_REASONS = ("manuell:acker", "manuell:brache", "manuell:wiese")
+
+
+def reopen(con, old: str, new: str, reasons=REOPEN_REASONS) -> list[str]:
+    """hand rejections of a sample back into the review list under a new sample name, the first decision kept in
+    quellen.erstpruefung (Christoph, 18.12.2026: fields rejected on outdated map backgrounds, check again on Sentinel-2)"""
+    ids = [r[0] for r in con.execute(
+        "SELECT id FROM freiflaeche WHERE quellen->'stichprobe'->>'name' = %s AND verwurf_grund = ANY(%s) ORDER BY md5(id)",
+        [old, list(reasons)]).fetchall()]
+    for nr, fid in enumerate(ids, 1):
+        con.execute("""UPDATE freiflaeche SET
+            quellen = quellen || jsonb_build_object('erstpruefung', jsonb_build_object('status', pruefstatus, 'grund', verwurf_grund),
+                                                    'stichprobe', jsonb_build_object('name', %s::text, 'nr', %s::int, 'weg', 'feld')),
+            historie = coalesce(historie, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('aktion', 'neupruefung',
+                                'von', verwurf_grund, 'am', now()::text)),
+            pruefstatus = 'kandidat', verwurf_grund = NULL, updated_at = now() WHERE id = %s""", [new, nr, fid])
+    return ids
+
+
 def run(job, cfg: dict):
     """params: region (de-brandenburg), month (2026-09), month2 (second window, e.g. 2026-06), model (own, .joblib),
     earthpv_version (v28), review (name of a blind sample: the remaining false finds go into the review list),
@@ -165,6 +184,23 @@ def run(job, cfg: dict):
     from . import store
     from shapely.strtree import STRtree
     p = job.params
+    if p.get("neupruefung"):                    # {"von": old sample, "nach": new sample}
+        from shapely import wkb
+        from . import s2chip
+        con = store.connect(cfg)
+        ids = reopen(con, p["neupruefung"]["von"], p["neupruefung"]["nach"])
+        job.total, job.done = len(ids), 0
+        job.log(f"Neuprüfung: {len(ids)} Funde wieder offen als Stichprobe „{p['neupruefung']['nach']}“; Sentinel-2-Ausschnitte vorbereiten")
+        for fid in ids:
+            job.check_cancel()
+            g = wkb.loads(bytes(con.execute("SELECT ST_AsBinary(geom_zaun) FROM freiflaeche WHERE id = %s", [fid]).fetchone()[0]))
+            for w in s2chip.WHENS:
+                try:
+                    s2chip.get(cfg, fid, g, w)
+                except Exception as e:                                      # noqa: BLE001
+                    job.log(f"{fid} {w}: {type(e).__name__}: {str(e)[:120]}")
+            job.step()
+        return
     region, month, month2 = p.get("region") or "de-brandenburg", p.get("month") or "2026-09", p.get("month2")
     name = p.get("model") or "grob-s1s2-v2-2026-12-05.joblib"
     ev = os.path.join(os.path.dirname(inventory.workdir(cfg, "x")), "coarse_model")

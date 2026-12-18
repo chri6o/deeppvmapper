@@ -203,3 +203,7 @@ header a.sysl:hover { opacity: 1; }
 .gfine.pruefen { background: #fff6e0; border-color: #e2a400; }
 
 .gchip img { width: 100%; max-width: 320px; display: block; margin: 6px 0 2px; border: 1px solid var(--line, #ccc); }
+.gs2 { display: flex; gap: 8px; margin: 6px 0 2px; flex-wrap: wrap; }
+.gs2 figure { margin: 0; flex: 1 1 45%; min-width: 160px; }
+.gs2 img { width: 100%; border: 1px solid var(--line, #ccc); border-radius: 4px; image-rendering: pixelated; }
+.gs2 figcaption { font-size: 11px; }

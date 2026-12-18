@@ -1586,3 +1586,24 @@ def test_chain_eval_phenology(monkeypatch):
     monkeypatch.setattr(hl, "group_series", fake)
     ce.phenology(rows, "2025-10-01", "2026-10-01", {})
     assert rows[0]["ndvi_amp_zaun"] > 0.4 and rows[1]["ndvi_amp_zaun"] < 0.05 and rows[0]["ndvi_monate"] == 12
+
+
+def test_chain_eval_reopen_and_s2chip(con, monkeypatch):
+    from pvmapper.ground import chain_eval as ce, s2chip
+    import datetime as dt
+    rows = [_row(f"ff-de-kette-t{i}", geom_zaun=sq(13.40 + i * 0.01, 52.40, 120), herkunft="suche", pruefstatus="verworfen",
+                 verwurf_grund=g, quellen={"stichprobe": {"name": "TEST-alt", "nr": i, "weg": "kette"}})
+            for i, g in enumerate(("manuell:acker", "manuell:dach", "manuell:brache"))]
+    store.upsert(con, rows)
+    ids = ce.reopen(con, "TEST-alt", "TEST-neu")
+    assert sorted(ids) == ["ff-de-kette-t0", "ff-de-kette-t2"]
+    st = con.execute("SELECT pruefstatus, quellen->'erstpruefung'->>'grund', quellen->'stichprobe'->>'name' FROM freiflaeche "
+                     "WHERE id = 'ff-de-kette-t0'").fetchone()
+    assert st == ("kandidat", "manuell:acker", "TEST-neu")
+    assert s2chip.window("alt", dt.date(2026, 12, 18))[:2] == ("2023-06-01", "2023-10-01")
+    items = [{"id": "S2A_33UUU_20261001_0_L2A", "properties": {"datetime": "2026-10-01T10:00:00Z", "eo:cloud_cover": 2},
+              "assets": {k: {"href": k} for k in ("red", "green", "blue")}}]
+    monkeypatch.setattr(s2chip.local_s2, "search", lambda *a, **k: items)
+    monkeypatch.setattr(s2chip.local_s2, "read_retry", lambda h, g, **k: np.full((g["height"], g["width"]), 800, np.uint16))
+    data, date = s2chip.render(sq(13.40, 52.40, 120), "neu", today=dt.date(2026, 12, 18))
+    assert data[:2] == bytes([0xFF, 0xD8]) and date == "2026-10-01"
