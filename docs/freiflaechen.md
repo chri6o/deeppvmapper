@@ -394,6 +394,14 @@ Voreinstellung 8.000) gegen eine Schätzung und bucht die Kosten fertiger und fe
   (0,86–0,91) und sind eher groß. Einfache Regeln: eigenes Modell ≥ 0,85 → 94,9 % echt bei 94 % der Anlagen; ≥ 0,9 → 96,8 %
   bei 89 %. Nächste Hebel: vollständigere Gebäudeumrisse gegen Dächer; Jahresgang des Vegetationsindex (Sentinel-2-Monats-
   reihe) gegen Acker, Brache, Wiese.
+- **Overture-Gebäude, NDVI-Jahresgang, Neuprüfung (18.12.2026).** Overture-Gebäude (Release 2026-12-16.0, > 20 % der
+  Fläche) entfernen 40 von 46 Dächern und das Gewächshaus, kosten 18 echte Anlagen (2 %). Der NDVI-Jahresgang trennt nicht:
+  die als Acker/Brache/Wiese verworfenen Funde schwankten so wenig wie Anlagen. Grund: die Kartenhintergründe im Prüfdialog
+  sind Jahre alt; auf Sentinel-2 2026 zeigten die Flächen Modulfelder. Neuprüfung der 50 Fälle mit Sentinel-2 aktuell neben
+  Sommer vor 3 Jahren (`s2chip.py`, Prüfdialog): **44 echte Anlagen**, 5 falsch, 1 offen. Ergebnis der Kette ohne Luftbild
+  in Brandenburg: „zwei von drei“ → MaStR-Abgleich → OSM- und Overture-Gebäude ≤ 20 % → **98,7 % echt** (898 echt, 12
+  falsch), dabei 93 Anlagen, die in keiner Quelle stehen. Der Zweitlauf entfällt (bringt kaum etwas, kostet neue Anlagen).
+  Prüfdialog zeigt künftig immer den Sentinel-2-Vergleich.
 - Die Radar-Rückschau und die Flanken laufen danach ebenfalls lokal über `local_s1.py` (noch nicht umgesetzt).
 - Korrektur zum Probelauf: Die Earth-Search-COGs sind schon harmonisiert, obwohl ihre Metadaten noch den Offset −1000
   nennen (Blau im Sommer um 500, nicht 1500). Das Modell bekommt die harmonisierten Werte wie auf CDSE; der Offset wird nur
