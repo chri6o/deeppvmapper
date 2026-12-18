@@ -1602,8 +1602,9 @@ def test_chain_eval_reopen_and_s2chip(con, monkeypatch):
     assert st == ("kandidat", "manuell:acker", "TEST-neu")
     assert s2chip.window("alt", dt.date(2026, 12, 18))[:2] == ("2023-06-01", "2023-10-01")
     items = [{"id": "S2A_33UUU_20261001_0_L2A", "properties": {"datetime": "2026-10-01T10:00:00Z", "eo:cloud_cover": 2},
-              "assets": {k: {"href": k} for k in ("red", "green", "blue")}}]
+              "assets": {k: {"href": k} for k in ("red", "green", "blue", "scl")}}]
     monkeypatch.setattr(s2chip.local_s2, "search", lambda *a, **k: items)
-    monkeypatch.setattr(s2chip.local_s2, "read_retry", lambda h, g, **k: np.full((g["height"], g["width"]), 800, np.uint16))
+    monkeypatch.setattr(s2chip.local_s2, "read_retry",
+                        lambda h, g, **k: np.full((g["height"], g["width"]), 4 if h == "scl" else 800, np.uint16))
     data, date = s2chip.render(sq(13.40, 52.40, 120), "neu", today=dt.date(2026, 12, 18))
     assert data[:2] == bytes([0xFF, 0xD8]) and date == "2026-10-01"

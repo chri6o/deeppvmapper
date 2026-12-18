@@ -45,9 +45,17 @@ def render(geom, when: str, margin_m: float = 400, today: dt.date | None = None)
     items = local_s2.search(bbox, start, end, cloud)
     if not items:
         raise LookupError("keine wolkenarme Szene")
-    best = min(items, key=lambda i: (round(i["properties"].get("eo:cloud_cover", 100) / 5),       # clearest, then newest
-                                     -int(i["properties"]["datetime"][:10].replace("-", ""))))
     g = local_s2.grid(bbox)
+    # scene cloud cover says little about a 1-km cutout (05.12.2026: a "2 %" scene was all haze there) → check the
+    # cutout's own SCL for the least cloudy candidates, take the newest that is clear
+    cands = sorted(items, key=lambda i: i["properties"].get("eo:cloud_cover", 100))[:10]
+    scored = []
+    for it in cands:
+        scl = local_s2.read_retry(it["assets"]["scl"]["href"], g)
+        clear = float(np.isin(scl, (4, 5, 6)).mean())
+        scored.append((clear, it))
+    ok = [x for x in scored if x[0] >= 0.97]
+    best = max(ok, key=lambda x: x[1]["properties"]["datetime"])[1] if ok else max(scored, key=lambda x: x[0])[1]
     rgb = np.dstack([local_s2.read_retry(best["assets"][k]["href"], g) for k in ("red", "green", "blue")]).astype(np.float32)
     img = (np.clip(rgb / 2000, 0, 1) ** 0.8 * 255).astype(np.uint8)
     scale = max(1, int(round(360 / max(img.shape[:2]))))
@@ -66,7 +74,7 @@ def render(geom, when: str, margin_m: float = 400, today: dt.date | None = None)
 
 def get(cfg: dict, fid: str, geom, when: str) -> tuple[bytes, str]:
     """cached cutout (and date) of a find"""
-    f = os.path.join(cache_dir(cfg), f"{fid}_{when}.jpg")
+    f = os.path.join(cache_dir(cfg), f"{fid}_{when}_v2.jpg")
     if os.path.exists(f):
         return open(f, "rb").read(), open(f + ".date").read() if os.path.exists(f + ".date") else ""
     data, date = render(geom, when)
