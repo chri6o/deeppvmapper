@@ -263,7 +263,7 @@ def run(job, cfg: dict):
                 r["kachel"] = tid
         all_rows += rows
         job.step(kacheln=1)
-    if feats:
+    if feats and p.get("jahresgang", True):
         rng = np.random.default_rng(0)
         rest = [r for r in all_rows if not r["bekannt"] and not r["register"] and not r["gebaeude"]]
         known = [r for r in all_rows if r["bekannt"] and not r["gebaeude"]]
