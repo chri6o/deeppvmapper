@@ -374,6 +374,20 @@ Voreinstellung 8.000) gegen eine Schätzung und bucht die Kosten fertiger und fe
   Das eigene Modell allein schlägt Eurac bei keiner Schwelle (überträgt sich nicht auf eine neue Region). „Zwei von drei“
   findet so viele Anlagen wie Eurac bei 62 % weniger Fehlfunden. „Fehlfunde“ enthalten auch echte, nicht kartierte Anlagen
   und bei EarthPV große Dachanlagen.
+- **Kette ohne Luftbild, Messung Brandenburg (18.12.2026;** Entscheidung Christoph 17.12.: keine Luftbilder, erst messen**)**,
+  `pvmapper/ground/chain_eval.py`, Fundflächen ≥ 0,5 ha von „zwei von drei“, Fenster 07–09/2026, Zweitlauf 04–06/2026:
+
+  | Stufe | an bekannten Anlagen | Fehlfunde |
+  |---|---|---|
+  | Funde | 886 | 420 |
+  | MaStR-Einheit ≤ 100 m (wohl echte Anlage, fehlt in OSM) | – | 68 |
+  | > 20 % OSM-Gebäude | 41 | 177 |
+  | nicht im Zweitlauf | 22 | 26 |
+  | bleiben | 823 | 149 (582 ha) |
+
+  Endliste damit 85 % echt (Ziel 98–99 %). Der Zweitlauf hilft kaum (die übrigen Fehlfunde sind beständige Objekte) und
+  kostet echte, neu gebaute Anlagen; der Gebäude-Ausschluss kostet 41 Anlagen (Flächen mit Hofgebäuden verschmolzen →
+  Gebäude ausschneiden statt verwerfen). Die 149 übrigen sieht EarthPV mit 0,97 so sicher wie echte Anlagen.
 - Die Radar-Rückschau und die Flanken laufen danach ebenfalls lokal über `local_s1.py` (noch nicht umgesetzt).
 - Korrektur zum Probelauf: Die Earth-Search-COGs sind schon harmonisiert, obwohl ihre Metadaten noch den Offset −1000
   nennen (Blau im Sommer um 500, nicht 1500). Das Modell bekommt die harmonisierten Werte wie auf CDSE; der Offset wird nur
