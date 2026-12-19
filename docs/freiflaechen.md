@@ -455,7 +455,7 @@ dem Repo der Autoren (`clausmichele/openEO_photovoltaic`, `random_forest_median_
 
 - Testkacheln Wielkopolskie E4700N3220 / E4840N3280: 4,8 bzw. 4,6 min je Kachel (lesen 140–150 s, Median 40–45 s, Modelle 96 s).
   Ergebnis stimmt mit der Auswertung aus Earth-Search-Daten überein (99,7 % bzw. 100 % der Kette-Pixel gleich; auf bekannten Anlagen gleich viele Treffer).
-- Der PC hängt per WLAN am Netz (enp14s0 ohne Verbindung), Durchsatz rund 33 MB/s; ein LAN-Kabel würde das Lesen beschleunigen.
+- Durchsatz rund 33 MB/s ≈ 265 Mbit/s: der 250-Mbit-Anschluss ist voll ausgelastet, er begrenzt das Lesen (nicht das WLAN).
 - COG-Lesen hat jetzt Zeitlimits (60 s, Verbindung 20 s): eine hängende Verbindung hatte den ersten Testlauf blockiert.
 - Polen gesamt (16 Woiwodschaften) eingeplant: Ausgangsbestand je Woiwodschaft, GRW, danach Rückschau Brandenburg je Quartal, dann Grobsuche Kette 2026-09.
   Schätzung bei ~4,7 min je Kachel und rund 800 Kacheln: etwa 2,5–3 Tage.
