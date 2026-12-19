@@ -406,6 +406,11 @@ Voreinstellung 8.000) gegen eine Schätzung und bucht die Kosten fertiger und fe
   Eurac 93 % / 7 521 Fehlfunde; EarthPV (0,3) 95 % / 4 748; „zwei von drei“ 95 % / 2 466; „Eurac und EarthPV“ 91 % / 2 366.
   Das eigene Modell ist zum Teil auf Kacheln dieser Region trainiert. Kette mit OSM- und Overture-Gebäuden, übrige Funde
   als blinde Stichprobe `kette-pl-2026-12` (kein Register mit Koordinaten in Polen).
+- **Wielkopolskie, Handprüfung (Christoph, 19.12.2026):** Kette ohne Luftbild, 613 übrige Funde (keine bekannte Anlage,
+  kein Gebäude); blinde Stichprobe der ersten 86 (zufällige Reihenfolge, Sentinel-2 aktuell/2023): **81 echt, 5 falsch**
+  (Sonstiges 2, Brache, Dach, Gewächshaus). Hochgerechnet ≈ 575 echte Anlagen, die weder in OSM noch in GRW stehen, und
+  ≈ 35 Fehlfunde; Endliste (754 Funde an bekannten Anlagen + 613) damit ≈ 97 % echt (95-%-Bereich der Stichprobe: etwa
+  95–99 %). Ergebnis ähnlich wie Brandenburg → Kette wird Standard (Entscheidung 18.12.: „erst Polen prüfen, dann Standard“).
 - Die Radar-Rückschau und die Flanken laufen danach ebenfalls lokal über `local_s1.py` (noch nicht umgesetzt).
 - Korrektur zum Probelauf: Die Earth-Search-COGs sind schon harmonisiert, obwohl ihre Metadaten noch den Offset −1000
   nennen (Blau im Sommer um 500, nicht 1500). Das Modell bekommt die harmonisierten Werte wie auf CDSE; der Offset wird nur
