@@ -400,30 +400,36 @@ from pvmapper.ground import capacity  # noqa: E402
 
 def test_density_table_and_estimate():
     c = capacity.conf()
-    assert capacity.density("fest_sued", 2015, c) == (0.5, 0.7)
-    assert capacity.density("fest_sued", 2024, c) == (0.8, 1.0)
-    lo, hi = capacity.density("fest_sued", 2020, c)
-    assert lo == pytest.approx(0.65) and hi == pytest.approx(0.85)                # halfway between 2018 and 2022
-    assert capacity.density("fest_sued", 2008, c) == (0.5, 0.7)
+    assert capacity.density("fest_sued", 2010, c) == (0.45, 0.65)
+    assert capacity.density("fest_sued", 2026, c) == (1.3, 1.7)
+    lo, hi = capacity.density("fest_sued", 2024, c)
+    assert lo == pytest.approx(1.15) and hi == pytest.approx(1.5)                 # halfway between 2023 and 2025
     assert capacity.density("tracker", None, c) == (0.5, 0.7)
     assert capacity.density("agri_vertikal", 2023, c) == (0.3, 0.4)
-    assert capacity.density("unbekannt", None, c) == (0.5, 1.0)
+    assert capacity.density("unbekannt", None, c) == (0.5, 1.5)
     from pvmapper import typology
     t = typology.settings({})
     e = capacity.estimate({"typ": "fest_sued", "baujahr_schaetzung": 2023, "flaeche_zaun_m2": 100000, "herkunft": "bestand_osm"}, c, t)
-    assert (e["kwp_min"], e["kwp_max"], e["methode"]) == (8000, 10000, "zaunflaeche")
-    assert e["ac_kw_min"] == pytest.approx(8000 / 1.25, abs=0.1) and e["ac_kw_max"] == pytest.approx(10000 / 1.05, abs=0.1)
+    assert (e["kwp_min"], e["kwp_max"], e["methode"]) == (10000, 13000, "zaunflaeche")
+    assert e["ac_kw_min"] == pytest.approx(10000 / 1.25, abs=0.1) and e["ac_kw_max"] == pytest.approx(13000 / 1.05, abs=0.1)
     m = capacity.estimate({"typ": "fest_sued", "baujahr_schaetzung": 2023, "flaeche_zaun_m2": 100000, "flaeche_module_m2": 40000,
                            "herkunft": "bestand_osm"}, c, t)
     assert m["methode"] == "modulflaeche" and 40000 * 0.215 / 0.97 < m["kwp_min"] < m["kwp_max"] < 40000 * 0.215 / 0.8
     v = capacity.estimate({"typ": "agri_vertikal", "flaeche_zaun_m2": 100000, "flaeche_module_m2": 5000, "herkunft": "bestand_osm"}, c, t)
     assert v["methode"] == "zaunflaeche"                                         # vertical: module area method not applicable
     s = capacity.estimate({"typ": "unbekannt", "first_seen": "2026-09-01", "flaeche_zaun_m2": 20000, "herkunft": "suche"}, c, t)
-    assert s["methode"] == "s2_polygon" and s["kwp_min"] == 1600
+    assert s["methode"] == "s2_polygon" and s["kwp_min"] == pytest.approx(2 * 1.3 * 1.15 * 1000)
+    # the quarterly retrospective decides the build year: before 2020 → old density, a quarter → its year
+    o = capacity.estimate({"typ": "unbekannt", "vor_2020": True, "first_seen": "2026-09-01", "flaeche_zaun_m2": 100000,
+                           "herkunft": "bestand_osm"}, c, t)
+    assert o["kwp_max"] == pytest.approx(7500)
+    n = capacity.estimate({"typ": "unbekannt", "bau_quartal": "2025-04", "first_seen": "2017-01-01", "flaeche_zaun_m2": 100000,
+                           "herkunft": "bestand_osm"}, c, t)
+    assert n["kwp_min"] == 13000
 
 
 def test_capacity_apply_with_pvgis_cache(con):
-    store.upsert(con, [_row(baujahr_schaetzung=2023, flaeche_zaun_m2=100000, quellen={"osm": ["w1"], "osm_leistung_kwp": 9000}),
+    store.upsert(con, [_row(baujahr_schaetzung=2023, flaeche_zaun_m2=100000, quellen={"osm": ["w1"], "osm_leistung_kwp": 11500}),
                        _row("ff-pl-osm-w2", flaeche_zaun_m2=50000, geom_zaun=sq(17.01, 52.0, 100))])
     calls = []
 
@@ -439,7 +445,7 @@ def test_capacity_apply_with_pvgis_cache(con):
     assert out["anlagen"] == 2 and out["in_spanne"] == 1 and out["median_fehler"] == pytest.approx(0.0)
     assert len(calls) == 1                                                        # both in the same 0.1° cell
     r = con.execute("SELECT kwp_min, kwp_max, methode, ertrag_kwh_kwp FROM freiflaeche WHERE id='ff-pl-osm-w1'").fetchone()
-    assert r == (8000, 10000, "zaunflaeche", pytest.approx(1086.2))
+    assert r == (10000, 13000, "zaunflaeche", pytest.approx(1086.2))
     capacity.apply(con, "t", {}, log=lambda m: None, session=Sess())
     assert len(calls) == 1                                                        # cached
 
@@ -931,6 +937,12 @@ def test_mastr_auto_confirm_candidates(con):
     assert ohne["features"] == []                                         # all three have a unit nearby
     near = greg.nearest_units(con, ["ff-de-s2-a", "ff-de-s2-b"])
     assert near["ff-de-s2-a"]["n"] == 1 and near["ff-de-s2-a"]["abstand_m"] == 0 and near["ff-de-s2-b"]["von"] == "2026-11-01"
+    # hand rejection as "no PV" with a unit from 2024 on: lifted (20.12.2026); c's unit is from 2020: stays rejected
+    con.execute("UPDATE freiflaeche SET pruefstatus = 'verworfen', verwurf_grund = 'manuell:keine_pv' WHERE id IN ('ff-de-s2-b', 'ff-de-s2-c')")
+    assert greg.confirm_rejected(con, "bb") == 1
+    st, q = con.execute("SELECT pruefstatus, quellen FROM freiflaeche WHERE id = 'ff-de-s2-b'").fetchone()
+    assert st == "gegenprobe_bestaetigt" and q["erstpruefung"] == {"status": "verworfen", "grund": "manuell:keine_pv"}
+    assert con.execute("SELECT pruefstatus FROM freiflaeche WHERE id = 'ff-de-s2-c'").fetchone()[0] == "verworfen"
 
 
 def test_review_no_image_sets_aside_and_reset_clears(con):
@@ -1269,7 +1281,9 @@ def test_osm_link_and_labels(con, tmp_path):
     # the quarterly retrospective wins over OSM and first_seen; "before 2020" goes to its own bucket
     con.execute("INSERT INTO ground_history_q (fid, bau_quartal, vor_2020) VALUES ('ff-pl-s2-202609-1', '2024-04', false)")
     assert history.zubau(con, region="t")["reihe"][0]["quartal"] == "2024-Q2"
-    con.execute("UPDATE ground_history_q SET bau_quartal = NULL, vor_2020 = true WHERE fid = 'ff-pl-s2-202609-1'")
+    con.execute("UPDATE ground_history_q SET inbetrieb_quartal = '2024-07' WHERE fid = 'ff-pl-s2-202609-1'")
+    assert history.zubau(con, region="t")["reihe"][0]["quartal"] == "2024-Q3"       # the curve uses commissioning
+    con.execute("UPDATE ground_history_q SET bau_quartal = NULL, inbetrieb_quartal = NULL, vor_2020 = true WHERE fid = 'ff-pl-s2-202609-1'")
     z = history.zubau(con, region="t")
     assert z["reihe"] == [] and z["ohne_quartal"]["vor_2020"] == 1
     con.execute("DELETE FROM ground_history_q WHERE fid = 'ff-pl-s2-202609-1'")
@@ -1744,3 +1758,35 @@ def test_lane_survives_deleted_cancelled_job(tmp_path):
     finally:
         webapp.runner = webapp.runner_orig
     assert ran == [nxt.id]
+
+
+def test_history_q_lag_to_commissioning():
+    from pvmapper.ground import history_q as hq
+    import datetime as dt
+    qs = hq.quarters(2019, dt.date(2024, 1, 15))
+    assert hq.qshift("2025-10", 1) == "2026-01" and hq.qshift("2026-01", -1) == "2025-10"
+    res = {"a": {"wahr": "2022-01", "geschaetzt": "2021-10", "vor_2020": False},
+           "b": {"wahr": "2023-04", "geschaetzt": "2023-01", "vor_2020": False},
+           "c": {"wahr": "2021-07", "geschaetzt": "2021-07", "vor_2020": False}}
+    assert hq.lag(res, qs) == 1
+    assert hq.error_summary(res, qs)["exakt"] == 1 and hq.error_summary(res, qs, 1)["exakt"] == 2
+
+
+def test_run_groups_keeps_unchanged_groups(tmp_path, monkeypatch):
+    from pvmapper.ground import history_local as hl
+    calls = []
+    monkeypatch.setattr(hl, "group_series", lambda fc, *a, **k: (calls.append(fc), "{}")[1])
+    import pvmapper.ground.rerank as rr
+    monkeypatch.setattr(rr, "geometries", lambda grp: [f for f, _ in grp])
+
+    class J:
+        def check_cancel(self): pass
+        def log(self, m): pass
+        def step(self, **k): pass
+    g1, g2, g3 = [("a", None)], [("b", None)], [("c", None)]
+    hl.run_groups(J(), {}, [g1, g2], str(tmp_path), "2019-01-01", "2026-10-01", "quartal", 4)
+    assert len(calls) == 2
+    hl.run_groups(J(), {}, [g3, g2, g1], str(tmp_path), "2019-01-01", "2026-10-01", "quartal", 4)
+    assert calls[2:] == [["c"]]                                   # a and b kept, only c read
+    hl.run_groups(J(), {}, [g1], str(tmp_path), "2018-01-01", "2026-10-01", "quartal", 4)
+    assert calls[3:] == [["a"]]                                   # another start: afresh

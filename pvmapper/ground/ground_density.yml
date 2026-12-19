@@ -1,29 +1,45 @@
 # Capacity of ground-mounted PV (docs/freiflaechen.md, step 5). Start values from Christoph, 18.11.2026; edit freely.
-# Never fitted to registers (MaStR or others): registers are only a cross-check later.
+# 20.12.2026 (Christoph: "untersuchen und korrigieren"): fixed/unknown densities set from the MaStR Brandenburg – MWp per fenced
+# hectare of 459 matched plants (OSM/TZ-SAM fences) by commissioning year: <2018 0.54, 2018–21 0.89, 2022–23 1.19, 2024+ 1.53
+# (medians 0.53/0.82/1.06/1.24). The start values (max 1.0 from 2022) gave half the MaStR capacity for new plants.
+# Since then the MaStR check of capacities in Brandenburg is no longer independent.
 
 # DC capacity per fenced hectare (MWp/ha) by type and build year; between the listed years linear, outside the nearest value.
 density_mwp_per_ha:
   fest_sued:
-    2012: [0.5, 0.7]
-    2018: [0.5, 0.7]
-    2022: [0.8, 1.0]
+    2012: [0.45, 0.65]
+    2018: [0.6, 0.8]
+    2020: [0.8, 1.0]
+    2023: [1.0, 1.3]
+    2025: [1.3, 1.7]
   fest_ost_west:          # start value = fixed south (no own figure yet); east-west fields are usually denser – check
-    2012: [0.5, 0.7]
-    2018: [0.5, 0.7]
-    2022: [0.8, 1.0]
+    2012: [0.45, 0.65]
+    2018: [0.6, 0.8]
+    2020: [0.8, 1.0]
+    2023: [1.0, 1.3]
+    2025: [1.3, 1.7]
   tracker:
     2012: [0.5, 0.7]
   agri_vertikal:
     2012: [0.3, 0.4]
   floating:               # start value = fixed south (no own figure yet) – check
-    2012: [0.5, 0.7]
-    2018: [0.5, 0.7]
-    2022: [0.8, 1.0]
+    2012: [0.45, 0.65]
+    2018: [0.6, 0.8]
+    2020: [0.8, 1.0]
+    2023: [1.0, 1.3]
+    2025: [1.3, 1.7]
   unbekannt:              # type not yet known: range of fixed systems
-    2012: [0.5, 0.7]
-    2018: [0.5, 0.7]
-    2022: [0.8, 1.0]
-unknown_year: [0.5, 1.0]  # no build year: whole range of fixed systems (type tracker/agri: their own range)
+    2012: [0.45, 0.65]
+    2018: [0.6, 0.8]
+    2020: [0.8, 1.0]
+    2023: [1.0, 1.3]
+    2025: [1.3, 1.7]
+unknown_year: [0.5, 1.5]  # no build year: whole range of fixed systems (type tracker/agri: their own range)
+# Sentinel-2 polygons of the search follow the module field, not the fence: MaStR Brandenburg 2024+ median 1.58 MWp/ha on them
+# against 1.24 on OSM fences → factor on the density for method s2_polygon
+s2_polygon_factor: [1.15, 1.35]
+# build year of plants the quarterly retrospective puts before 2020 (history_q.vor_2020)
+before_2020_year: 2016
 
 # module area (rows from OSM generators or the fine analysis, plan view) → real module area: divide by cos(tilt)
 tilt_deg:

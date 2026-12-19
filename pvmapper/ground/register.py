@@ -221,6 +221,27 @@ def auto_confirm(con, region: str) -> int:
       WHERE region = %s AND herkunft = 'suche' AND pruefstatus = 'kandidat' AND {near}""", [entry, region]).rowcount
 
 
+REJECT_REOPEN = ("manuell:keine_pv", "manuell:acker", "manuell:wiese", "manuell:brache")
+REJECT_M, REJECT_SINCE = 100, "2024-01-01"
+
+
+def confirm_rejected(con, region: str, m: int = REJECT_M, since: str = REJECT_SINCE) -> int:
+    """finds of the search rejected by hand as no PV / field / meadow / fallow with a MaStR open-land unit ≤ m in operation since
+    `since` → 'gegenprobe_bestaetigt' (decision Christoph 20.12.2026: 30 such finds with 371 MW of 2026 in Brandenburg, rejected on
+    orthophotos older than the plant). The first decision stays in quellen.erstpruefung and in historie."""
+    near = NEAR_SQL.format(m=m, date=" AND r.start_date >= %s::date")
+    entry = json.dumps([{"aktion": "confirm", "von": "mastr", "neu": {"pruefstatus": "gegenprobe_bestaetigt"},
+                         "notiz": f"MaStR-Freiflächeneinheit ≤ {m} m, Inbetriebnahme ab {since[:4]}: Handverwurf aufgehoben"}],
+                       ensure_ascii=False)
+    return con.execute(f"""
+      UPDATE freiflaeche SET pruefstatus = 'gegenprobe_bestaetigt', updated_at = now(),
+             quellen = quellen || jsonb_build_object('erstpruefung', jsonb_build_object('status', pruefstatus, 'grund', verwurf_grund)),
+             verwurf_grund = NULL,
+             historie = historie || jsonb_set(%s::jsonb, '{{0,zeit}}', to_jsonb(now()::text))
+      WHERE region = %s AND herkunft = 'suche' AND pruefstatus = 'verworfen' AND verwurf_grund = ANY(%s) AND {near}""",
+                       [entry, region, list(REJECT_REOPEN), since]).rowcount
+
+
 def nearest_units(con, ids: list[str], max_m: float = 300) -> dict[str, dict]:
     """per area: the nearest MaStR units on open land ≤ max_m (sum of kW, earliest and latest commissioning, distance) – a hint
     in the review panel; the orthophoto is often older than a plant from 2025/26 (Brandenburg: most finds rejected as 'no PV'
@@ -342,6 +363,10 @@ def run(job, cfg: dict):
             inventory.download(url, zp, timeout=120)
         units = parse_mastr(zp, reg["register_area"], job.log)
         save(con, "mastr", key, units)
+        n_rej = confirm_rejected(con, key)
+        job.log(f"MaStR: {n_rej} von Hand verworfene Funde mit Freiflächeneinheit ≤ {REJECT_M} m (Inbetriebnahme ab "
+                f"{REJECT_SINCE[:4]}) als „bestätigt (Gegenprobe)“ markiert, erste Entscheidung vermerkt")
+        out["handverwurf_aufgehoben"] = n_rej
         m = match_mastr(con, key)
         n_auto = auto_confirm(con, key)
         job.log(f"MaStR: {n_auto} Kandidaten der Grobsuche mit Freiflächeneinheit ≤ {CONFIRM_M} m als „bestätigt (Gegenprobe)“ markiert")

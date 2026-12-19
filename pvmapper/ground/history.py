@@ -254,11 +254,11 @@ def zubau(con, region: str | None = None, cc: str | None = None, group: str = "n
     history_q.schema(con)
     # an OSM plant the search found first is counted once, with the find (osm_link)
     w.append("NOT (f.herkunft = 'bestand_osm' AND f.quellen ? 'suchfund')")
-    # build quarter: the quarterly retrospective (history_q, 20.12.2026: first_seen made almost every plant look built in
+    # build quarter: estimated commissioning of the quarterly retrospective (visible from + lag),  (history_q, 20.12.2026: first_seen made almost every plant look built in
     # 2026), else Sentinel-2 monthly, radar (Sentinel-1), OSM start_date, and only then the month the search first saw it
     rows = con.execute(f"""
       SELECT coalesce(h.bau_monat, r.bau_monat, {osm_link.START_MONTH_SQL}, f.first_seen), coalesce(h.vor, r.vor), f.baujahr_schaetzung,
-             f.typ, f.kwp_min, f.kwp_max, f.ac_kw_min, f.ac_kw_max, q.bau_quartal, q.vor_2020
+             f.typ, f.kwp_min, f.kwp_max, f.ac_kw_min, f.ac_kw_max, coalesce(q.inbetrieb_quartal, q.bau_quartal), q.vor_2020
       FROM freiflaeche f LEFT JOIN ground_history h ON h.fid = f.id LEFT JOIN ground_history_s1 r ON r.fid = f.id
            LEFT JOIN ground_history_q q ON q.fid = f.id
       WHERE {' AND '.join(w)}""", a).fetchall()

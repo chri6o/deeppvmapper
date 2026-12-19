@@ -485,3 +485,21 @@ Fläche zuerst sah, für alle Funde des Laufs 2026-09). Jetzt hat die Rückschau
 nach `bau_quartal`, „vor 2020“ als eigener Posten; der Dialog zeigt „Gebaut (Sentinel-2-Rückschau)“, `first_seen` nur noch als „zuerst gesehen (Suche)“.
 Rückschau Brandenburg mit Korrekturen: 649 vor 2020, 2020–2026: 63/53/58/61/89/112/54, 2 ohne Datum. Kreuzvalidierung: vor 2020 zu 97 % erkannt;
 ab 2020 140/175 datiert, 34 exakt, 87 ±1 Quartal.
+
+### Aktueller Rand 2026 in Brandenburg – Ursachen und Korrekturen (20.12.2026)
+
+MaStR 2026 Brandenburg: 113 Freiflächeneinheiten, 1.356 MW. Davon 537 MW auf Anlagen der Liste mit Datierung 2026, 269 MW auf Anlagen mit
+Datierung 2025 (Baustelle 1–2 Quartale vor der Inbetriebnahme sichtbar), 371 MW (30 Einheiten) auf Funden, die am 30.11. von Hand als
+„keine PV“/„Acker“/„Wiese“ verworfen wurden (veraltete Luftbilder), 100 MW Inbetriebnahme Okt./Nov. (nach dem Bildfenster), 77 MW nicht gefunden.
+Für die 25 jüngsten zugeordneten Anlagen ergab die Leistungsschätzung 348 MW gegen 763 MW im MaStR.
+
+Entscheidungen Christoph:
+- **Handverwürfe mit MaStR automatisch bestätigen:** verworfene Suchfunde (keine PV, Acker, Wiese, Brache) mit MaStR-Freiflächeneinheit ≤ 100 m
+  und Inbetriebnahme ab 2024 → „bestätigt (Gegenprobe)“; erste Entscheidung in `quellen.erstpruefung` (`register.confirm_rejected`, läuft im Registerauftrag).
+- **Leistung korrigieren:** MWp je Hektar Zaun aus dem MaStR Brandenburg (459 zugeordnete Anlagen auf OSM-/TZ-SAM-Zäunen): vor 2018 0,54,
+  2018–21 0,89, 2022–23 1,19, ab 2024 1,53. Neue Dichtetabelle (fest/unbekannt): 2012 0,45–0,65; 2018 0,6–0,8; 2020 0,8–1,0; 2023 1,0–1,3; 2025 1,3–1,7.
+  Sentinel-2-Polygone der Suche liegen enger als der Zaun: Faktor 1,15–1,35 (Median ab 2024: 1,58 gegen 1,24 MWp/ha). Das Baujahr kommt jetzt aus der
+  Rückschau (vor 2020 → 2016), nicht mehr aus „zuerst gesehen“. Folge: der MaStR-Gegencheck der Leistung in Brandenburg ist nicht mehr unabhängig.
+- **Beide Daten:** `bau_quartal` = sichtbar ab (Satellit), `inbetrieb_quartal` = sichtbar ab + Versatz (Median aus der Kreuzvalidierung gegen das MaStR).
+  Die Zubaukurve nutzt die Inbetriebnahme, der Anlagendialog zeigt beide.
+- Die Quartalsreihen bleiben je Teil erhalten, wenn sich die Gruppen nur teilweise ändern (neue Anlagen lösen kein vollständiges Neulesen mehr aus).

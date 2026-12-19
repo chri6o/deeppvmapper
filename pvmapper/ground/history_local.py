@@ -123,9 +123,23 @@ def run_groups(job, cfg: dict, groups: list, d: str, start: str, end: str, perio
     state = json.load(open(sp)) if os.path.exists(sp) else {}
     want = [[f for f, _ in g] for g in groups]
     if state.get("groups") != want or state.get("start") != start:
+        # same start: groups whose plants did not change keep their results under the new number (20.12.2026: a few new
+        # plants regrouped a region and forced a full re-read)
+        old = {tuple(g): j for j, g in enumerate(state.get("groups") or [])} if state.get("start") == start else {}
+        keep = {}
+        for i, g in enumerate(want):
+            j = old.get(tuple(g))
+            src = os.path.join(d, f"teil{j}.json") if j is not None else None
+            if src and os.path.exists(src):
+                os.replace(src, os.path.join(d, f"keep{i}.json"))
+                keep[i] = True
         for f in os.listdir(d):
             if f.startswith("teil"):
                 os.remove(os.path.join(d, f))
+        for i in keep:
+            os.replace(os.path.join(d, f"keep{i}.json"), os.path.join(d, f"teil{i}.json"))
+        if keep:
+            job.log(f"{len(keep)} von {len(want)} Teilen unverändert, Ergebnisse übernommen")
         state = {"groups": want, "start": start}
         json.dump(state, open(sp, "w"))
     results = {}

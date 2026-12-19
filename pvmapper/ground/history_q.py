@@ -36,6 +36,11 @@ def quarters(start_year: int = 2020, today: dt.date | None = None) -> list[str]:
     return out
 
 
+def qshift(q: str, n: int) -> str:
+    k = int(q[:4]) * 4 + (int(q[5:7]) - 1) // 3 + n
+    return f"{k // 4}-{k % 4 * 3 + 1:02d}"
+
+
 def qlabel(q: str) -> str:
     return f"{q[:4]}-Q{(int(q[5:7]) - 1) // 3 + 1}"
 
@@ -49,6 +54,9 @@ def schema(con):
         fid text PRIMARY KEY, bau_quartal text, vor_2020 boolean NOT NULL DEFAULT false, konfidenz real,
         serie jsonb, modell text, updated timestamptz NOT NULL DEFAULT now())""")
     con.execute("ALTER TABLE ground_history_q ADD COLUMN IF NOT EXISTS vorlaeufig boolean NOT NULL DEFAULT false")
+    # bau_quartal = visible from (Sentinel-2); inbetrieb_quartal = estimated commissioning, bau_quartal + the lag calibrated on
+    # the MaStR (Christoph, 20.12.2026: show both, the addition curve uses commissioning)
+    con.execute("ALTER TABLE ground_history_q ADD COLUMN IF NOT EXISTS inbetrieb_quartal text")
 
 
 REPORT_FROM = "2020-01"     # reported quarters; the series starts a year earlier as lead-in (19.12.2026: old plants landed in 2020)
@@ -205,7 +213,14 @@ def crossval(series: dict, lab: dict, qs: list[str], folds: int = 5) -> dict:
     return res
 
 
-def error_summary(res: dict, qs: list[str]) -> dict:
+def lag(res: dict, qs: list[str]) -> int:
+    """median quarters from 'visible' (satellite) to commissioning (register) over the cross-validated plants"""
+    d = [qs.index(r["wahr"]) - qs.index(r["geschaetzt"]) for r in res.values()
+         if r["geschaetzt"] and r["wahr"] in qs and r["wahr"] >= REPORT_FROM]
+    return int(np.median(d)) if d else 0
+
+
+def error_summary(res: dict, qs: list[str], shift: int = 0) -> dict:
     d, n_in, n_out, out_ok = [], 0, 0, 0
     for r in res.values():
         if r["wahr"] < REPORT_FROM:
@@ -214,19 +229,20 @@ def error_summary(res: dict, qs: list[str]) -> dict:
             continue
         n_in += 1
         if r["geschaetzt"]:
-            d.append(abs(qs.index(r["geschaetzt"]) - qs.index(r["wahr"])) if r["wahr"] in qs else 99)
+            d.append(abs(qs.index(r["geschaetzt"]) + shift - qs.index(r["wahr"])) if r["wahr"] in qs else 99)
     d = np.array(d)
     return {"anlagen": n_in, "datiert": int(len(d)), "exakt": int((d == 0).sum()), "pm1": int((d <= 1).sum()),
             "pm2": int((d <= 2).sum()), "vor_2020_gebaut": n_out,
             "vor_2020_erkannt": out_ok}
 
 
-def mw_by_quarter(con, region: str, dated: dict, qs: list[str]) -> list[dict]:
+def mw_by_quarter(con, region: str, dated: dict, qs: list[str], shift: int = 0) -> list[dict]:
     """addition per quarter: dated plants (DC from capacity estimate) next to the MaStR (open-land units of the region)"""
     cap = {r[0]: ((r[1] or 0) + (r[2] or 0)) / 2000 for r in con.execute(
         "SELECT id, kwp_min, kwp_max FROM freiflaeche WHERE region = %s", [region]).fetchall()}
     est = {q: 0.0 for q in qs}
     for fid, q in dated.items():
+        q = qshift(q, shift) if shift else q
         if q in est:
             est[q] += cap.get(fid, 0)
     reg, matched = {q: 0.0 for q in qs}, {q: 0.0 for q in qs}
@@ -276,14 +292,17 @@ def run(job, cfg: dict):
         s = error_summary(res, qs)
         job.log(f"Kreuzvalidierung: {s['datiert']}/{s['anlagen']} datiert, exakt {s['exakt']}, ±1 Quartal {s['pm1']}, "
                 f"±2 Quartale {s['pm2']}; vor 2020 gebaut {s['vor_2020_gebaut']}, davon als „vor 2020“ erkannt {s['vor_2020_erkannt']}")
+        shift = lag(res, qs)
+        s2 = error_summary(res, qs, shift)
+        job.log(f"Versatz sichtbar → Inbetriebnahme (Median): {shift} Quartal(e); damit exakt {s2['exakt']}, ±1 {s2['pm1']}, ±2 {s2['pm2']}")
         X, y, _ = training_rows(series, lab, qs)
         clf = fit(X, y)
-        joblib.dump({"clf": clf, "quartale": qs}, model_f)
-        rep = {"kreuzvalidierung": s, "anlagen_mit_label": len(lab)}
+        joblib.dump({"clf": clf, "quartale": qs, "versatz": shift}, model_f)
+        rep = {"kreuzvalidierung": s, "versatz_quartale": shift, "kreuzvalidierung_inbetrieb": s2, "anlagen_mit_label": len(lab)}
         for r in regs:
             if r.startswith("de-"):
                 cv_dated = {f: v["geschaetzt"] for f, v in res.items() if v["geschaetzt"]}
-                rep[f"mw_{r}_kreuzvalidiert"] = mw_by_quarter(con, r, cv_dated, qs)
+                rep[f"mw_{r}_kreuzvalidiert"] = mw_by_quarter(con, r, cv_dated, qs, shift)
         json.dump(rep, open(os.path.join(base, "bericht.json"), "w"), indent=1)
     if "apply" in steps:
         import joblib
@@ -292,13 +311,17 @@ def run(job, cfg: dict):
             series = load_series(cache[r][2], cache[r][1])
             dated = date_all(m["clf"], series, m["quartale"])
             for fid, ((q, before), pr, prov) in dated.items():
-                con.execute("""INSERT INTO ground_history_q (fid, bau_quartal, vor_2020, vorlaeufig, konfidenz, serie, modell, updated)
-                               VALUES (%s, %s, %s, %s, %s, %s, 'history_q', now())
-                               ON CONFLICT (fid) DO UPDATE SET bau_quartal = EXCLUDED.bau_quartal, vor_2020 = EXCLUDED.vor_2020,
-                                 vorlaeufig = EXCLUDED.vorlaeufig, konfidenz = EXCLUDED.konfidenz, serie = EXCLUDED.serie, updated = now()""",
-                            [fid, q, before, prov, float(np.nanmax(pr)) if np.isfinite(pr).any() else None,
+                con.execute("""INSERT INTO ground_history_q (fid, bau_quartal, inbetrieb_quartal, vor_2020, vorlaeufig, konfidenz, serie,
+                                                             modell, updated)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, 'history_q', now())
+                               ON CONFLICT (fid) DO UPDATE SET bau_quartal = EXCLUDED.bau_quartal, inbetrieb_quartal = EXCLUDED.inbetrieb_quartal,
+                                 vor_2020 = EXCLUDED.vor_2020, vorlaeufig = EXCLUDED.vorlaeufig, konfidenz = EXCLUDED.konfidenz,
+                                 serie = EXCLUDED.serie, updated = now()""",
+                            [fid, q, qshift(q, m.get("versatz", 0)) if q else None, before, prov, float(np.nanmax(pr)) if np.isfinite(pr).any() else None,
                              json.dumps({qq: (None if np.isnan(v) else round(float(v), 3)) for qq, v in zip(m["quartale"], pr)})])
             n = sum(1 for v in dated.values() if v[0][0])
             n_prov = sum(1 for v in dated.values() if v[2])
             job.log(f"{r}: {n} Anlagen mit Bauquartal, {sum(1 for v in dated.values() if v[0][1])} vor 2020, "
                     f"{sum(1 for v in dated.values() if not v[0][0] and not v[0][1])} ohne Datum, {n_prov} vorläufig (jüngstes Quartal)")
+            from . import capacity                  # the build year feeds the density: capacity again
+            capacity.apply(con, r, cfg, job.log)

@@ -48,7 +48,12 @@ def density(typ: str | None, year: int | None, c: dict) -> tuple[float, float]:
     return tuple(pts[-1][1])
 
 
-def build_year(row: dict) -> int | None:
+def build_year(row: dict, c: dict | None = None) -> int | None:
+    """quarterly retrospective (Sentinel-2, history_q) first, then the estimate, last the month the search first saw it"""
+    if row.get("bau_quartal"):
+        return int(str(row["bau_quartal"])[:4])
+    if row.get("vor_2020"):
+        return int((c or {}).get("before_2020_year", 2016))
     if row.get("baujahr_schaetzung"):
         return int(row["baujahr_schaetzung"])
     fs = row.get("first_seen")
@@ -73,7 +78,7 @@ def calibration(cfg: dict | None) -> dict | None:
 def estimate(row: dict, c: dict, tconf: dict, cal: dict | None = None) -> dict:
     """{kwp_min, kwp_max, ac_kw_min, ac_kw_max, methode} for one row (fields as in table freiflaeche); with a register
     calibration the density of fixed/unknown types comes from it (method 'zaunflaeche_kalibriert')"""
-    typ, year = row.get("typ") or "unbekannt", build_year(row)
+    typ, year = row.get("typ") or "unbekannt", build_year(row, c)
     tilt = (c.get("tilt_deg") or {}).get(typ, (c.get("tilt_deg") or {}).get("unbekannt"))
     mod = row.get("flaeche_module_m2")
     if mod and tilt:
@@ -91,6 +96,9 @@ def estimate(row: dict, c: dict, tconf: dict, cal: dict | None = None) -> dict:
         else:
             d = density(typ, year, c)
             method = "zaunflaeche" if row.get("herkunft") != "suche" or row.get("geom_module") else "s2_polygon"
+            if method == "s2_polygon" and c.get("s2_polygon_factor"):
+                f = c["s2_polygon_factor"]
+                d = (d[0] * f[0], d[1] * f[1])
         kmin, kmax = ha * d[0] * 1000, ha * d[1] * 1000
     r = c.get("dc_ac_ratio") or [1.2, 1.4]
     return {"kwp_min": round(kmin, 1), "kwp_max": round(kmax, 1), "ac_kw_min": round(kmin / r[1], 1),
@@ -136,14 +144,17 @@ def apply(con, region: str, cfg: dict | None = None, log=print, session=None) ->
     """recompute capacity and yield for all rows of a region (except discarded); OSM capacities only compared"""
     c, tconf = conf(cfg), typology.settings({})       # no profile: the roof (MaStR) fill factor calibration does not apply here
     cal = calibration(cfg)
+    from . import history_q
+    history_q.schema(con)
     rows = con.execute("""
-      SELECT id, typ, baujahr_schaetzung, first_seen, flaeche_zaun_m2, flaeche_module_m2, herkunft, geom_module IS NOT NULL,
-             ST_Y(ST_Centroid(geom_zaun)), ST_X(ST_Centroid(geom_zaun)), quellen
-      FROM freiflaeche WHERE region = %s AND pruefstatus <> 'verworfen'""", [region]).fetchall()
+      SELECT f.id, f.typ, f.baujahr_schaetzung, f.first_seen, f.flaeche_zaun_m2, f.flaeche_module_m2, f.herkunft,
+             f.geom_module IS NOT NULL, ST_Y(ST_Centroid(f.geom_zaun)), ST_X(ST_Centroid(f.geom_zaun)), f.quellen, q.bau_quartal, q.vor_2020
+      FROM freiflaeche f LEFT JOIN ground_history_q q ON q.fid = f.id
+      WHERE f.region = %s AND f.pruefstatus <> 'verworfen'""", [region]).fetchall()
     n, cmp = 0, []
-    for (fid, typ, bj, fs, zaun, mod, herk, has_mod, lat, lon, q) in rows:
+    for (fid, typ, bj, fs, zaun, mod, herk, has_mod, lat, lon, q, bq, v20) in rows:
         row = {"typ": typ, "baujahr_schaetzung": bj, "first_seen": fs, "flaeche_zaun_m2": zaun, "flaeche_module_m2": mod,
-               "herkunft": herk, "geom_module": has_mod}
+               "herkunft": herk, "geom_module": has_mod, "bau_quartal": bq, "vor_2020": v20}
         e = estimate(row, c, tconf, cal)
         ey = pvgis_yield(con, lat, lon, c, session)
         con.execute("UPDATE freiflaeche SET kwp_min=%s, kwp_max=%s, ac_kw_min=%s, ac_kw_max=%s, methode=%s, ertrag_kwh_kwp=%s, "
