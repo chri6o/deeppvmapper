@@ -1710,3 +1710,30 @@ def test_local_run_tiles_prefetches_next_tile(tmp_path, monkeypatch):
     local_s2.run_tiles(J(), {}, todo, "a", "b", str(tmp_path), state, lambda: None)
     assert state["done"] == ["T0", "T1", "T3"] and state["failed"] == ["T2"]
     assert events.index(("lesen", 1)) < events.index(("modell", 0))   # tile 1 read while tile 0 computes
+
+
+def test_lane_survives_deleted_cancelled_job(tmp_path):
+    import shutil
+    import time as _t
+    pytest.importorskip("torch")
+    from pvmapper.web import app as webapp
+    from pvmapper.jobs import Job
+    mgr = webapp.JobManager(lambda: {"jobs_dir": str(tmp_path)})
+    gone = Job(str(tmp_path), "ground_grw", {})
+    gone.cancel()
+    gone.status = "cancelled"
+    shutil.rmtree(gone.dir)
+    mgr.q_cpu.put(gone)
+    ran = []
+    nxt = Job(str(tmp_path), "ground_grw", {})
+    webapp.runner_orig = webapp.runner
+    try:
+        webapp.runner = lambda kind: (lambda j, c: ran.append(j.id))
+        mgr.submit(nxt)
+        for _ in range(50):
+            if ran:
+                break
+            _t.sleep(0.05)
+    finally:
+        webapp.runner = webapp.runner_orig
+    assert ran == [nxt.id]

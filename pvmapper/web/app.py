@@ -84,15 +84,21 @@ class JobManager:
         attr = {"gpu": "current", "cpu": "current_cpu", "net": "current_net"}[ln]
         while True:
             job = q.get()
-            if job._cancel.is_set() or job.status == "cancelled":
-                job.status = "cancelled"
-                job.save()
-                continue
-            setattr(self, attr, job)
-            cfg = self.get_cfg()
-            fn = runner(job.kind)
-            job.run(lambda j: fn(j, cfg))
-            setattr(self, attr, None)
+            try:
+                if job._cancel.is_set() or job.status == "cancelled":
+                    job.status = "cancelled"
+                    if os.path.isdir(job.dir):          # a cancelled queued job may have been deleted meanwhile
+                        job.save()
+                    continue
+                setattr(self, attr, job)
+                cfg = self.get_cfg()
+                fn = runner(job.kind)
+                job.run(lambda j: fn(j, cfg))
+            except Exception:                           # noqa: BLE001 – the lane must survive (20.12.2026: a deleted
+                import traceback                        # queued job killed the CPU lane, the queue stood still)
+                traceback.print_exc()
+            finally:
+                setattr(self, attr, None)
 
 
 def _coords(g):
