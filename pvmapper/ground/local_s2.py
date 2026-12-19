@@ -36,13 +36,39 @@ GDAL_ENV = dict(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", AWS_NO_SIGN_REQUEST="Y
 
 # -- catalogue ---------------------------------------------------------------------------------------------------------
 
-def search(bbox: list, start: str, end: str, max_cloud: float = 85, session=None) -> list[dict]:
+# Sentinel-2 source (19.12.2026): Microsoft Planetary Computer stores the COGs in Azure West Europe – from the PC in Germany
+# the reads run about twice as fast as from Earth Search (AWS Oregon), where the round trips, not the 250-Mbit line, limited
+# them to 15 MB/s. Same data; the PC copy keeps the +1000 offset of baseline ≥ 04.00 (Earth Search removed it).
+PC_STAC = "https://planetarycomputer.microsoft.com/api/stac/v1/search"
+PC_BANDS = {"blue": "B02", "green": "B03", "red": "B04", "rededge1": "B05", "rededge2": "B06", "rededge3": "B07",
+            "nir": "B08", "nir08": "B8A", "swir16": "B11", "swir22": "B12", "scl": "SCL"}
+SOURCE = {"name": "pc"}
+
+
+def set_source(cfg: dict):
+    SOURCE["name"] = cfg.get("ground_s2_source") or "pc"
+
+
+def pc_item(it: dict) -> dict:
+    """a Planetary Computer item in the Earth Search shape used here: asset names, offset metadata, dedup key"""
+    pr = it["properties"]
+    base = pr.get("s2:processing_baseline") or "00.00"
+    off = [{"scale": 0.0001, "offset": -0.1}] if base >= "04.00" else []
+    assets = {k: {"href": it["assets"][v]["href"], "raster:bands": off} for k, v in PC_BANDS.items() if v in it["assets"]}
+    parts = it["id"].split("_")                                # S2A_MSIL2A_20260814T100041_R122_T33UXU_20260814T151116
+    key = (parts[0], parts[2][:8], parts[4] if len(parts) > 4 else "") if len(parts) >= 6 else (it["id"],)
+    return {"id": it["id"], "properties": dict(pr, **{"earthsearch:boa_offset_applied": False}), "assets": assets,
+            "_key": key, "_ver": parts[5] if len(parts) >= 6 else ""}
+
+
+def search(bbox: list, start: str, end: str, max_cloud: float = 85, session=None, source: str | None = None) -> list[dict]:
     """STAC items over bbox (WGS84) in [start, end); per tile and day the newest processing (…_1_L2A beats …_0_L2A)"""
     import requests
     s = session or requests
-    body = {"collections": [COLLECTION], "bbox": bbox, "datetime": f"{start}T00:00:00Z/{end}T00:00:00Z",
-            "query": {"eo:cloud_cover": {"lte": max_cloud}}, "limit": 200}
-    url, items = STAC, []
+    pc = (source or SOURCE["name"]) == "pc"
+    body = {"collections": ["sentinel-2-l2a" if pc else COLLECTION], "bbox": bbox, "datetime": f"{start}T00:00:00Z/{end}T00:00:00Z",
+            "query": {"eo:cloud_cover": {"lte": max_cloud}}, "limit": 200 if not pc else 1000}
+    url, items = (PC_STAC if pc else STAC), []
     while url:
         for k in range(5):
             try:
@@ -57,12 +83,17 @@ def search(bbox: list, start: str, end: str, max_cloud: float = 85, session=None
         items += js.get("features", [])
         nxt = [lk for lk in js.get("links", []) if lk.get("rel") == "next"]
         url, body = (nxt[0]["href"], nxt[0].get("body", body)) if nxt else (None, None)
-    return dedup(items)
+    return dedup([pc_item(i) for i in items] if pc else items)
 
 
 def dedup(items: list[dict]) -> list[dict]:
     best: dict[tuple, dict] = {}
     for it in items:
+        if "_key" in it:                                    # Planetary Computer: newest processing time wins
+            key, ver = it["_key"], it["_ver"]
+            if key not in best or ver > best[key][0]:
+                best[key] = (ver, it)
+            continue
         parts = it["id"].split("_")                         # S2B_33UXU_20180607_1_L2A
         key = (parts[0], parts[1], parts[2]) if len(parts) >= 5 else (it["id"],)
         ver = int(parts[3]) if len(parts) >= 5 and parts[3].isdigit() else 0
@@ -117,6 +148,9 @@ def read(href: str, g: dict, nodata=0, resampling=None, overview: int | None = N
     from rasterio.enums import Resampling
     from rasterio.vrt import WarpedVRT
     kw = {} if overview is None else {"overview_level": overview}
+    if "sentinel2l2a01.blob.core.windows.net" in href and "?" not in href:          # Planetary Computer: SAS token
+        from . import local_s1
+        href = f"{href}?{local_s1.token('sentinel-2-l2a')}"
     with rasterio.Env(**GDAL_ENV), rasterio.open(href, **kw) as src, \
             WarpedVRT(src, crs=g["crs"], transform=g["transform"], width=g["width"], height=g["height"],
                       resampling=resampling or Resampling.nearest, nodata=nodata) as v:
@@ -233,8 +267,10 @@ def worldcover(g: dict, bbox: list) -> np.ndarray | None:
 
 # -- one tile ----------------------------------------------------------------------------------------------------------
 
-def s2_median(g: dict, bbox: list, start: str, end: str, cfg: dict, cancel=None) -> tuple[np.ndarray, dict]:
-    """the Eurac input: per pixel the temporal median (weekly means, gaps filled) of the 10 bands, NaN without data"""
+def s2_median(g: dict, bbox: list, start: str, end: str, cfg: dict, cancel=None, keep_epv: int = 0) -> tuple[np.ndarray, dict]:
+    """the Eurac input: per pixel the temporal median (weekly means, gaps filled) of the 10 bands, NaN without data.
+    keep_epv > 0: also EarthPV's composite from the same reads (median of the `keep_epv` least cloudy scenes, SCL 4–7,
+    values with the +1000 offset as EarthPV expects) in info['earthpv_komposit'] – no second download (19.12.2026)"""
     T, t0 = {}, time.time()
     g20 = coarser(g, 2)
     H, W = g["height"], g["width"]
@@ -252,10 +288,14 @@ def s2_median(g: dict, bbox: list, start: str, end: str, cfg: dict, cancel=None)
         if bad.all():
             return None
         blue = read_retry(it["assets"]["blue"]["href"], g20)
-        return bad, shift_of(blue[~bad], it["assets"]["blue"])
+        return bad, shift_of(blue[~bad], it["assets"]["blue"]), np.isin(scl, (4, 5, 6, 7))
     with ThreadPoolExecutor(threads) as ex:
         masks = list(ex.map(mask, items))
     use = [(it, m[0], m[1]) for it, m in zip(items, masks) if m is not None]
+    epv_ok = {it["id"]: m[2] for it, m in zip(items, masks) if m is not None}
+    epv_ids = [it["id"] for it in sorted((u[0] for u in use), key=lambda i: i["properties"].get("eo:cloud_cover", 100))
+               if float(it["properties"].get("eo:cloud_cover", 100)) < 60][:keep_epv]
+    epv = {i: np.zeros((len(BANDS), H, W), np.uint16) for i in epv_ids}
     shifted = sum(1 for u in use if u[2])
     if cancel:
         cancel()
@@ -270,6 +310,9 @@ def s2_median(g: dict, bbox: list, start: str, end: str, cfg: dict, cancel=None)
         a = it["assets"][BANDS[b]]
         v = read_retry(a["href"], g).astype(np.float32)
         ok = (v > 0) & ~up2(bad20, H, W)
+        if it["id"] in epv:                                                # EarthPV: SCL 4–7, value incl. the +1000 offset
+            okp = (v > 0) & up2(epv_ok[it["id"]], H, W)
+            epv[it["id"]][b] = np.where(okp, np.clip(np.maximum(v + shift, 0) + 1000, 0, 65535), 0).astype(np.uint16)
         v = np.where(ok, np.maximum(v + shift, 0), 0)                      # model input: harmonised value
         wk = (item_date(it) - weeks[0]).days // 7
         with lock:
@@ -288,8 +331,17 @@ def s2_median(g: dict, bbox: list, start: str, end: str, cfg: dict, cancel=None)
         for b in range(len(BANDS)):
             wk = np.where(cnt > 0, acc[:, b] / np.maximum(cnt, 1), np.nan)
             med[b] = np.nanmedian(interp_nan(wk), axis=0) if len(weeks) else np.nan
+    info = {"szenen": len(items), "szenen_genutzt": len(use), "offset_abgezogen": shifted, "sekunden": T}
+    if epv:
+        import warnings
+        st = np.stack(list(epv.values())).astype(np.float32)
+        st[st == 0] = np.nan
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            info["earthpv_komposit"] = np.nan_to_num(np.nanmedian(st, axis=0), nan=0).round().astype(np.uint16)
+        del st
     T["median"] = round(time.time() - t0, 1)
-    return med, {"szenen": len(items), "szenen_genutzt": len(use), "offset_abgezogen": shifted, "sekunden": T}
+    return med, info
 
 
 def eurac(med: np.ndarray, cfg: dict) -> np.ndarray:
@@ -297,7 +349,7 @@ def eurac(med: np.ndarray, cfg: dict) -> np.ndarray:
     return opening(predict(med, model_path(cfg), int(cfg.get("ground_local_onnx_threads", 0))))
 
 
-def two_of_three(g: dict, bbox: list, start: str, end: str, med: np.ndarray, cfg: dict, cancel=None):
+def two_of_three(g: dict, bbox: list, start: str, end: str, med: np.ndarray, cfg: dict, cancel=None, comp=None):
     """PV where at least two of Eurac, EarthPV (≥ 0.3) and the own Sentinel-1/-2 model (≥ its threshold) agree.
     Brandenburg and Wielkopolskie 12/2026: as many plants as Eurac with a third of its false alarms; with the building
     exclusion 97–99 % of the final list real."""
@@ -309,7 +361,8 @@ def two_of_three(g: dict, bbox: list, start: str, end: str, med: np.ndarray, cfg
     feat, _, info = coarse_model.stack(g, bbox, start, end, cfg, med, cancel)
     own = opening(np.nan_to_num(coarse_model.predict_proba(m, feat)) >= float(m["threshold"])).astype(bool)
     t1 = time.time()
-    comp = earthpv.composite(g, bbox, start, end, cfg, cancel)
+    if comp is None:
+        comp = earthpv.composite(g, bbox, start, end, cfg, cancel)
     pe = earthpv.predict(comp, cfg)
     epv = opening(np.nan_to_num(pe) >= float(cfg.get("ground_earthpv_threshold", earthpv.THRESHOLD))).astype(bool)
     vote = (eu.astype(np.uint8) + own + epv) >= 2
@@ -323,14 +376,15 @@ def scan_tile(bbox: list, start: str, end: str, out: str, cfg: dict, log=print, 
     `ground_scan_model`: 'eurac' (default) or the file name of an own model (coarse_model.py, with Sentinel-1)."""
     import rasterio
     g = grid(bbox)
-    med, info = s2_median(g, bbox, start, end, cfg, cancel)
+    set_source(cfg)
+    model = cfg.get("ground_scan_model") or "eurac"
+    med, info = s2_median(g, bbox, start, end, cfg, cancel, keep_epv=12 if model == "kette" else 0)
     T = info["sekunden"]
     t0 = time.time()                                    # classifier and clean-up
-    model = cfg.get("ground_scan_model") or "eurac"
     if model == "eurac":
         pv = eurac(med, cfg).astype(np.float32)
     elif model == "kette":                              # two of three (18.12.2026, docs/freiflaechen.md)
-        pv, extra = two_of_three(g, bbox, start, end, med, cfg, cancel)
+        pv, extra = two_of_three(g, bbox, start, end, med, cfg, cancel, info.pop("earthpv_komposit", None))
         info.update(extra)
     else:
         from . import coarse_model

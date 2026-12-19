@@ -1647,3 +1647,22 @@ def test_history_q_features_dating_and_training():
     res = hq.crossval(series, lab, qs)
     s = hq.error_summary(res, qs)
     assert s["anlagen"] == 20 and s["exakt"] == 20
+
+
+def test_pc_items_and_shared_earthpv_composite(monkeypatch):
+    raw = {"id": "S2A_MSIL2A_20260814T100041_R122_T33UXU_20260814T151116",
+           "properties": {"datetime": "2026-08-14T10:00:41Z", "eo:cloud_cover": 1, "s2:processing_baseline": "05.12"},
+           "assets": {v: {"href": f"https://sentinel2l2a01.blob.core.windows.net/x/{v}.tif"} for v in local_s2.PC_BANDS.values()}}
+    older = dict(raw, id="S2A_MSIL2A_20260814T100041_R122_T33UXU_20260814T120000")
+    it = local_s2.pc_item(raw)
+    assert it["assets"]["nir08"]["href"].endswith("B8A.tif") and local_s2.offset_dn(it["assets"]["blue"]) == pytest.approx(-1000)
+    assert [i["id"] for i in local_s2.dedup([local_s2.pc_item(older), it])] == [raw["id"]]
+    # s2_median keeps the clearest scenes for EarthPV: +1000 offset back on the harmonised value
+    items = [{"id": f"S{d}", "properties": {"datetime": f"2026-08-{d:02d}T10:00:00Z", "eo:cloud_cover": 5},
+              "assets": {k: {"href": f"{k}|{d}", "raster:bands": [{"scale": 1e-4, "offset": -0.1}]} for k in local_s2.BANDS + ["scl"]}}
+             for d in (3, 10, 17)]
+    monkeypatch.setattr(local_s2, "search", lambda *a, **k: items)
+    monkeypatch.setattr(local_s2, "read_retry", lambda h, g, **k: np.full((g["height"], g["width"]), 4 if h.startswith("scl") else 1500, np.uint16))
+    g = local_s2.grid([17.70, 52.40, 17.72, 52.41])
+    med, info = local_s2.s2_median(g, None, "2026-07-01", "2026-10-01", {"ground_local_threads": 4}, keep_epv=12)
+    assert med[0, 0, 0] == pytest.approx(500) and int(info["earthpv_komposit"][0, 0, 0]) == 1500

@@ -418,6 +418,11 @@ Voreinstellung 8.000) gegen eine Schätzung und bucht die Kosten fertiger und fe
   Klassifikator „bis zu diesem Quartal gebaut?“ gelernt an MaStR-Inbetriebnahmen (BB) und GRW-Bauquartalen (PL), Bauquartal
   = erstes Quartal, ab dem die Wahrscheinlichkeit hoch bleibt. Prüfung: Kreuzvalidierung des Datierungsfehlers, Zubau MW je
   Quartal gegen das MaStR in Brandenburg.
+- **Schneller laden (19.12.2026, PC am 250-Mbit-Anschluss):** gemessen kamen nur ~15 MB/s an – Engpass sind die Wege
+  nach Oregon (Earth Search), nicht die Leitung. Sentinel-2 jetzt vom Microsoft Planetary Computer (Azure West Europe,
+  anonymes Token, Rohwerte mit +1000-Offset ab Baseline 04.00 → wird für Eurac abgezogen), 48 parallele Anfragen; EarthPV
+  bekommt seine Zusammensetzung aus denselben Lesevorgängen (12 wolkenärmste Szenen, SCL 4–7) statt eines zweiten Downloads.
+  Schätzung: ~2–3 min je Kachel statt ~7, Polen ~1–1,5 Tage, EU-27 ~12–20 Tage je Lauf.
 - Die Radar-Rückschau und die Flanken laufen danach ebenfalls lokal über `local_s1.py` (noch nicht umgesetzt).
 - Korrektur zum Probelauf: Die Earth-Search-COGs sind schon harmonisiert, obwohl ihre Metadaten noch den Offset −1000
   nennen (Blau im Sommer um 500, nicht 1500). Das Modell bekommt die harmonisierten Werte wie auf CDSE; der Offset wird nur

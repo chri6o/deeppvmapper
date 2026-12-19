@@ -72,7 +72,8 @@ DEFAULTS = {
     "ground_earthpv_python": "/home/claude/epv/venv/bin/python",          # EarthPV environment (tools/earthpv_infer.py)
     "ground_earthpv_checkpoint": "/home/claude/epv/earthpv_segmentation_v28.ckpt",
     "ground_overture": True,          # Overture building footprints in the building exclusion    # coarse search on the PC from Earth Search COGs ('lokal', 04.12.2026) or via 'openeo'
-    "ground_local_threads": 24,       # parallel reads of COG windows (local engine)
+    "ground_local_threads": 48,       # parallel reads of COG windows (local engine); more requests in flight fill the line
+    "ground_s2_source": "pc",         # Sentinel-2 COGs: 'pc' (Planetary Computer, Azure West Europe) or 'earthsearch' (AWS)
     "ground_local_max_cloud": 85,     # scene cloud cover filter, as in the Eurac process
     "ground_history_engine": "lokal", # Sentinel-2 history of the fences on the PC ('lokal') or via 'openeo'
     "ground_history_local_cell_km": 20,   # fences per read window (local history)

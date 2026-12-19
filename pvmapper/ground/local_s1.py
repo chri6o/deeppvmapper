@@ -22,16 +22,17 @@ TOKEN_URL = "https://planetarycomputer.microsoft.com/api/sas/v1/token/" + COLLEC
 NODATA = -32768.0
 FEATURES = ["vv_med", "vh_med", "vv_std", "vh_std", "vv_ctr", "vh_ctr", "vv_vh"]
 
-_tok = {"token": None, "until": 0.0}
+_toks: dict[str, dict] = {}
 _lock = threading.Lock()
 
 
-def token() -> str:
-    """anonymous SAS token, renewed 5 minutes before it expires"""
+def token(collection: str = COLLECTION) -> str:
+    """anonymous SAS token of a Planetary Computer collection, renewed 5 minutes before it expires"""
     import requests
     with _lock:
+        _tok = _toks.setdefault(collection, {"token": None, "until": 0.0})
         if _tok["token"] is None or time.time() > _tok["until"] - 300:
-            js = requests.get(TOKEN_URL, timeout=30).json()
+            js = requests.get(TOKEN_URL.rsplit("/", 1)[0] + "/" + collection, timeout=30).json()
             _tok["token"] = js["token"]
             exp = js.get("msft:expiry", "")
             try:
