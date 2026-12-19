@@ -477,3 +477,11 @@ dem Repo der Autoren (`clausmichele/openEO_photovoltaic`, `random_forest_median_
 Vorschlag Christoph: Bilder der nächsten Kachel laden, während die Modelle der aktuellen rechnen. `local_s2.run_tiles` teilt jede Kachel in
 `prepare_tile` (Suche, Lesen, Median) und `finish_tile` (Modelle, WorldCover, GeoTIFF); ein Hintergrund-Thread bereitet die nächste Kachel vor.
 Abschaltbar mit `ground_scan_prefetch: false`. Erwartung: statt Lesen + Rechnen (~4,7 min) etwa das Längere von beiden (~2,5–3 min je Kachel).
+
+### Anzeige des Baudatums (20.12.2026)
+
+Christoph: „fast alle Anlagen 2026 installiert“ – Ursache: Zubau-Grafik und Anlagendialog nutzten `first_seen` (Monat, in dem die Suche die
+Fläche zuerst sah, für alle Funde des Laufs 2026-09). Jetzt hat die Rückschau je Quartal (`ground_history_q`) Vorrang: `zubau()` zählt
+nach `bau_quartal`, „vor 2020“ als eigener Posten; der Dialog zeigt „Gebaut (Sentinel-2-Rückschau)“, `first_seen` nur noch als „zuerst gesehen (Suche)“.
+Rückschau Brandenburg mit Korrekturen: 649 vor 2020, 2020–2026: 63/53/58/61/89/112/54, 2 ohne Datum. Kreuzvalidierung: vor 2020 zu 97 % erkannt;
+ab 2020 140/175 datiert, 34 exakt, 87 ±1 Quartal.

@@ -94,7 +94,8 @@ function groundPopup(p) {
   return `<b>${esc(q.osm_name || p.id)}</b><br>${esc(G_TXT[p.herkunft] || p.herkunft)} · ${fmt(p.flaeche_zaun_m2 / 1e4, 1)} ha` +
     ` · ${esc(G_STATUS[p.pruefstatus] || p.pruefstatus)}${p.verwurf_grund ? " (" + esc(G_REASONS[p.verwurf_grund.replace("manuell:", "")] || p.verwurf_grund) + ")" : ""}` +
     `${p.typ && p.typ !== "unbekannt" ? "<br>Typ: " + esc(p.typ) : ""}${p.baujahr_schaetzung ? "<br>Baujahr: " + p.baujahr_schaetzung : ""}` +
-    `${p.first_seen ? "<br>zuerst gesehen: " + esc(p.first_seen.slice(0, 7)) : ""}` +
+    `${p.bau_quartal ? "<br>Gebaut (Sentinel-2-Rückschau): " + esc(p.bau_quartal) + (p.bau_vorlaeufig ? " (vorläufig)" : "") : ""}` +
+    `${p.first_seen ? "<br><span class=\"muted\">zuerst gesehen (Suche): " + esc(p.first_seen.slice(0, 7)) + "</span>" : ""}` +
     `${p.kwp_min != null ? `<br><b>Leistung (Schätzung): ${fmt(p.kwp_min / 1000, 1)}–${fmt(p.kwp_max / 1000, 1)} MWp</b> DC · AC ${fmt(p.ac_kw_min / 1000, 1)}–${fmt(p.ac_kw_max / 1000, 1)} MW<br><span class="muted">Methode: ${esc(G_METHOD[p.methode] || p.methode)}${p.ertrag_kwh_kwp ? ` · Ertrag ${fmt(p.ertrag_kwh_kwp)} kWh/kWp (PVGIS, fest)` : ""}</span>` : ""}` +
     `${q.osm_leistung_kwp ? "<br>Leistung laut OSM: " + fmt(q.osm_leistung_kwp / 1000, 1) + " MWp (nur Gegencheck)" : ""}` +
     `${q.tzsam_kwp_schaetzung ? "<br>TZ-SAM-Schätzung: " + fmt(q.tzsam_kwp_schaetzung / 1000, 1) + " MW" : ""}` +
@@ -323,7 +324,7 @@ async function loadZubau() {
   svg += "</svg>";
   const legend = segs.length > 1 ? segs.map((sg, si) => `<span style="white-space:nowrap"><i style="display:inline-block;width:9px;height:9px;background:${Z_COL[si % Z_COL.length]}"></i> ${esc(sg)}</span>`).join(" ") : "";
   const r = z.ohne_quartal;
-  $("#g-zubau").innerHTML = svg + `<div class="hint">${legend}${legend ? "<br>" : ""}ohne Quartal: ${fmt(r.vor_2015)} vor 2015/16, ${fmt(r.nur_jahr)} nur Baujahr, ${fmt(r.ohne_datum)} ohne Datum</div>`;
+  $("#g-zubau").innerHTML = svg + `<div class="hint">${legend}${legend ? "<br>" : ""}ohne Quartal: ${r.vor_2020 ? fmt(r.vor_2020) + " vor 2020 (Rückschau), " : ""}${fmt(r.vor_2015)} vor 2015/16, ${fmt(r.nur_jahr)} nur Baujahr, ${fmt(r.ohne_datum)} ohne Datum</div>`;
 }
 async function loadOpeneo() {
   $("#g-oe-list").innerHTML = '<p class="hint">lädt …</p>';

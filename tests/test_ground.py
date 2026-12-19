@@ -1266,6 +1266,13 @@ def test_osm_link_and_labels(con, tmp_path):
     assert q["osm_spaeter"] == {"id": "ff-pl-osm-w9", "name": "TEST Farma", "start_date": "2025-11"}
     z = history.zubau(con, region="t")
     assert sum(e["n"] for e in z["reihe"]) == 1 and z["reihe"][0]["quartal"] == "2025-Q4"     # once, OSM start_date
+    # the quarterly retrospective wins over OSM and first_seen; "before 2020" goes to its own bucket
+    con.execute("INSERT INTO ground_history_q (fid, bau_quartal, vor_2020) VALUES ('ff-pl-s2-202609-1', '2024-04', false)")
+    assert history.zubau(con, region="t")["reihe"][0]["quartal"] == "2024-Q2"
+    con.execute("UPDATE ground_history_q SET bau_quartal = NULL, vor_2020 = true WHERE fid = 'ff-pl-s2-202609-1'")
+    z = history.zubau(con, region="t")
+    assert z["reihe"] == [] and z["ohne_quartal"]["vor_2020"] == 1
+    con.execute("DELETE FROM ground_history_q WHERE fid = 'ff-pl-s2-202609-1'")
     d = fine.decide("2025-06", 0.02, 0.5, None, None, "2026-09-01", osm=q["osm_spaeter"])
     assert d["empfehlung"] == "bestaetigen" and "OpenStreetMap" in d["grund"]
     assert fine.decide("2026-08", 0.02, 0.5, None, None, "2026-09-01", osm=q["osm_spaeter"])["empfehlung"] == "pruefen"

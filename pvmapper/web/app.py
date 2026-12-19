@@ -513,6 +513,16 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
             w.append("geom_zaun && ST_MakeEnvelope(%s,%s,%s,%s,4326)"); a += [x0, y0, x1, y1]
         with _gcon() as con:
             fc = gstore.features(con, " AND ".join(w), a, min(int(limit), 50000))
+            from ..ground import history_q as ghq                  # build quarter of the quarterly retrospective
+            ghq.schema(con)
+            bq = {r[0]: r[1:] for r in con.execute(
+                "SELECT fid, bau_quartal, vor_2020, vorlaeufig FROM ground_history_q WHERE fid = ANY(%s)",
+                [[f["id"] for f in fc["features"]]]).fetchall()}
+            for f in fc["features"]:
+                if f["id"] in bq:
+                    q, v20, prov = bq[f["id"]]
+                    f["properties"]["bau_quartal"] = ghq.qlabel(q) if q else ("vor 2020" if v20 else None)
+                    f["properties"]["bau_vorlaeufig"] = bool(prov)
             if region and region.startswith("de-") and len(fc["features"]) <= 5000:     # MaStR hint for the review panel
                 near = greg.nearest_units(con, [f["id"] for f in fc["features"]])
                 for f in fc["features"]:

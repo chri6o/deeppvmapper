@@ -249,19 +249,27 @@ def zubau(con, region: str | None = None, cc: str | None = None, group: str = "n
         w.append("f.land = %s"); a.append(cc)
     if only_confirmed:
         w.append("f.pruefstatus IN ('manuell_geprueft','gegenprobe_bestaetigt')")
-    from . import history_s1, osm_link
+    from . import history_q, history_s1, osm_link
     history_s1.schema(con)
+    history_q.schema(con)
     # an OSM plant the search found first is counted once, with the find (osm_link)
     w.append("NOT (f.herkunft = 'bestand_osm' AND f.quellen ? 'suchfund')")
-    # build month: Sentinel-2, else radar (Sentinel-1), else OSM start_date, else the month the search first saw it
+    # build quarter: the quarterly retrospective (history_q, 20.12.2026: first_seen made almost every plant look built in
+    # 2026), else Sentinel-2 monthly, radar (Sentinel-1), OSM start_date, and only then the month the search first saw it
     rows = con.execute(f"""
       SELECT coalesce(h.bau_monat, r.bau_monat, {osm_link.START_MONTH_SQL}, f.first_seen), coalesce(h.vor, r.vor), f.baujahr_schaetzung,
-             f.typ, f.kwp_min, f.kwp_max, f.ac_kw_min, f.ac_kw_max
+             f.typ, f.kwp_min, f.kwp_max, f.ac_kw_min, f.ac_kw_max, q.bau_quartal, q.vor_2020
       FROM freiflaeche f LEFT JOIN ground_history h ON h.fid = f.id LEFT JOIN ground_history_s1 r ON r.fid = f.id
+           LEFT JOIN ground_history_q q ON q.fid = f.id
       WHERE {' AND '.join(w)}""", a).fetchall()
     series: dict[tuple, dict] = {}
-    rest = {"vor_2015": 0, "nur_jahr": 0, "ohne_datum": 0}
-    for when, vor, bj, typ, k0, k1, a0, a1 in rows:
+    rest = {"vor_2015": 0, "vor_2020": 0, "nur_jahr": 0, "ohne_datum": 0}
+    for when, vor, bj, typ, k0, k1, a0, a1, bq, v20 in rows:
+        if bq:
+            when = dt.date(int(bq[:4]), int(bq[5:7]), 1)
+        elif v20:
+            rest["vor_2020"] += 1
+            continue
         if when is None:
             rest["vor_2015" if vor else ("nur_jahr" if bj else "ohne_datum")] += 1
             continue
