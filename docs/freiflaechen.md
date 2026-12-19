@@ -459,3 +459,15 @@ dem Repo der Autoren (`clausmichele/openEO_photovoltaic`, `random_forest_median_
 - COG-Lesen hat jetzt Zeitlimits (60 s, Verbindung 20 s): eine hängende Verbindung hatte den ersten Testlauf blockiert.
 - Polen gesamt (16 Woiwodschaften) eingeplant: Ausgangsbestand je Woiwodschaft, GRW, danach Rückschau Brandenburg je Quartal, dann Grobsuche Kette 2026-09.
   Schätzung bei ~4,7 min je Kachel und rund 800 Kacheln: etwa 2,5–3 Tage.
+
+### Rückschau Brandenburg je Quartal – erster Lauf und Korrekturen (19.12.2026)
+
+- Erster Lauf (Reihe ab 2020): 941 Anlagen mit Bauquartal, 121 vor 2020, 79 ohne Datum. Kreuzvalidierung (175 Anlagen mit MaStR-Datum ab 2020):
+  162 datiert, 28 % exakt, 67 % ±1 Quartal, 76 % ±2 Quartale.
+- Fehler an den Rändern: 2020 Q2–Q3 Satellit 1.385 MW gegen MaStR 55 MW (alte Anlagen in 2020 einsortiert); 2026 Satellit 98 MW gegen MaStR 1.159 MW
+  (davon 806 MW einer Anlage der Liste zugeordnet; die Zwei-Quartale-Regel lässt das letzte Quartal leer).
+- Entscheidung Christoph: alle drei Korrekturen, Lauf nach Wielkopolskie.
+  - Reihe ab 2019 als Vorlaufjahr; ein Bauquartal 2019 gilt als „vor 2020“; Anlagen mit MaStR-Datum vor der Reihe lernen als „durchgehend gebaut“.
+  - Reicht eine hohe Folge bis ans Ende der Reihe, wird sie datiert und als `vorlaeufig` markiert.
+  - Neufunde: Funde der Suche, die nicht verworfen sind, sind bereits Teil der Liste und werden mitdatiert.
+  - Der Bericht nennt zusätzlich `mastr_zugeordnet_mw` (nur MaStR-Einheiten, die einer Anlage der Liste zugeordnet sind).

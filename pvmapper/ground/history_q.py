@@ -48,6 +48,10 @@ def schema(con):
     con.execute("""CREATE TABLE IF NOT EXISTS ground_history_q (
         fid text PRIMARY KEY, bau_quartal text, vor_2020 boolean NOT NULL DEFAULT false, konfidenz real,
         serie jsonb, modell text, updated timestamptz NOT NULL DEFAULT now())""")
+    con.execute("ALTER TABLE ground_history_q ADD COLUMN IF NOT EXISTS vorlaeufig boolean NOT NULL DEFAULT false")
+
+
+REPORT_FROM = "2020-01"     # reported quarters; the series starts a year earlier as lead-in (19.12.2026: old plants landed in 2020)
 
 
 def series_features(z: dict, r: dict, qs: list[str]) -> np.ndarray:
@@ -73,8 +77,9 @@ def series_features(z: dict, r: dict, qs: list[str]) -> np.ndarray:
     return out
 
 
-def date_from_probs(p: np.ndarray, qs: list[str], thr: float = 0.5, hold: int = 2):
-    """(build quarter or None, before-the-series flag): the first quarter from which `hold` quarters stay ≥ thr"""
+def date_from_probs(p: np.ndarray, qs: list[str], thr: float = 0.5, hold: int = 2, tail: bool = True):
+    """(build quarter or None, before-the-series flag): the first quarter from which `hold` quarters stay ≥ thr;
+    with `tail`, a high run that reaches the end of the series counts even if shorter (provisional, see provisional())"""
     ok = np.nan_to_num(p, nan=-1) >= thr
     valid = ~np.isnan(p)
     vi = np.flatnonzero(valid)
@@ -82,9 +87,23 @@ def date_from_probs(p: np.ndarray, qs: list[str], thr: float = 0.5, hold: int = 
         return None, False
     for k, i in enumerate(vi):
         nxt = vi[k:k + hold]
-        if len(nxt) == hold and ok[nxt].all():
+        if (len(nxt) == hold or (tail and len(nxt) and nxt[-1] == vi[-1])) and ok[nxt].all():
             return (None, True) if k == 0 else (qs[i], False)
     return None, False
+
+
+def provisional(p: np.ndarray, q: str | None, qs: list[str], hold: int = 2) -> bool:
+    """dated from fewer than `hold` quarters with data (the newest builds): to be confirmed by the next quarter"""
+    if not q:
+        return False
+    return int((~np.isnan(p[qs.index(q):])).sum()) < hold
+
+
+def before_report(q: str | None, before: bool) -> tuple[str | None, bool]:
+    """a build quarter in the lead-in year counts as 'before 2020'"""
+    if q and q < REPORT_FROM:
+        return None, True
+    return q, before
 
 
 def labels(con, region: str) -> dict:
@@ -136,10 +155,10 @@ def training_rows(series: dict, lab: dict, qs: list[str], margin: int = 1):
     it (construction) are left out"""
     X, y, g = [], [], []
     for fid, q0 in lab.items():
-        if fid not in series or q0 < qs[0]:
+        if fid not in series:
             continue
         F = series_features(*series[fid], qs)
-        k0 = qs.index(q0) if q0 in qs else len(qs)
+        k0 = 0 if q0 < qs[0] else (qs.index(q0) if q0 in qs else len(qs))     # built before the series: built throughout
         for i in range(len(qs)):
             if np.isnan(F[i, 0]) or k0 - margin <= i < k0:
                 continue
@@ -164,7 +183,8 @@ def date_all(clf, series: dict, qs: list[str], fids=None) -> dict:
         ok = ~np.isnan(F[:, 0])
         if ok.any():
             p[ok] = clf.predict_proba(F[ok])[:, 1]
-        out[fid] = (date_from_probs(p, qs), p)
+        q, before = date_from_probs(p, qs)
+        out[fid] = (before_report(q, before), p, provisional(p, q, qs))
     return out
 
 
@@ -180,23 +200,25 @@ def crossval(series: dict, lab: dict, qs: list[str], folds: int = 5) -> dict:
         if len(set(y)) < 2:
             continue
         clf = fit(X, y)
-        for fid, ((q, before), _) in date_all(clf, series, qs, te).items():
+        for fid, ((q, before), _, _) in date_all(clf, series, qs, te).items():
             res[fid] = {"wahr": lab[fid], "geschaetzt": q, "vor_2020": before}
     return res
 
 
 def error_summary(res: dict, qs: list[str]) -> dict:
-    d, n_in, n_out = [], 0, 0
+    d, n_in, n_out, out_ok = [], 0, 0, 0
     for r in res.values():
-        if r["wahr"] < qs[0]:
+        if r["wahr"] < REPORT_FROM:
             n_out += 1
+            out_ok += bool(r["vor_2020"])
             continue
         n_in += 1
         if r["geschaetzt"]:
             d.append(abs(qs.index(r["geschaetzt"]) - qs.index(r["wahr"])) if r["wahr"] in qs else 99)
     d = np.array(d)
     return {"anlagen": n_in, "datiert": int(len(d)), "exakt": int((d == 0).sum()), "pm1": int((d <= 1).sum()),
-            "pm2": int((d <= 2).sum()), "vor_2020_gebaut": n_out}
+            "pm2": int((d <= 2).sum()), "vor_2020_gebaut": n_out,
+            "vor_2020_erkannt": out_ok}
 
 
 def mw_by_quarter(con, region: str, dated: dict, qs: list[str]) -> list[dict]:
@@ -207,22 +229,28 @@ def mw_by_quarter(con, region: str, dated: dict, qs: list[str]) -> list[dict]:
     for fid, q in dated.items():
         if q in est:
             est[q] += cap.get(fid, 0)
-    reg = {q: 0.0 for q in qs}
-    for d, kw in con.execute("""SELECT start_date, coalesce(brutto_kw, netto_kw) FROM ground_register
-                                WHERE source = 'mastr' AND region = %s AND start_date >= %s""", [region, qs[0] + "-01"]).fetchall():
+    reg, matched = {q: 0.0 for q in qs}, {q: 0.0 for q in qs}
+    for d, kw, m in con.execute("""SELECT start_date, coalesce(brutto_kw, netto_kw),
+                                       EXISTS (SELECT 1 FROM ground_register_match x WHERE x.source = r.source AND x.unit_id = r.unit_id)
+                                   FROM ground_register r WHERE source = 'mastr' AND region = %s AND start_date >= %s""",
+                                [region, qs[0] + "-01"]).fetchall():
         q = q_of(d)
         if q in reg:
             reg[q] += (kw or 0) / 1000
-    return [{"quartal": qlabel(q), "satellit_mw": round(est[q], 1), "mastr_mw": round(reg[q], 1)} for q in qs]
+            if m:
+                matched[q] += (kw or 0) / 1000
+    # mastr_zugeordnet_mw: only units matched to a plant of the list – what the satellite can date at all
+    return [{"quartal": qlabel(q), "satellit_mw": round(est[q], 1), "mastr_mw": round(reg[q], 1),
+             "mastr_zugeordnet_mw": round(matched[q], 1)} for q in qs if q >= REPORT_FROM]
 
 
 def run(job, cfg: dict):
-    """params: regions (list), step (series | train | apply | all), start_year (2020), per_quarter (4)"""
+    """params: regions (list), step (series | train | apply | all), start_year (2019 = lead-in year), per_quarter (4)"""
     from . import history, history_local, inventory, store
     p = job.params
     regs = p.get("regions") or ["de-brandenburg"]
     steps = ["series", "train", "apply"] if (p.get("step") or "all") == "all" else [p["step"]]
-    qs = quarters(int(p.get("start_year", 2020)))
+    qs = quarters(int(p.get("start_year", 2019)))
     start, end = qs[0] + "-01", (dt.date.fromisoformat(qs[-1] + "-01") + dt.timedelta(days=95)).replace(day=1).isoformat()
     con = store.connect(cfg)
     schema(con)
@@ -247,7 +275,7 @@ def run(job, cfg: dict):
         res = crossval(series, lab, qs)
         s = error_summary(res, qs)
         job.log(f"Kreuzvalidierung: {s['datiert']}/{s['anlagen']} datiert, exakt {s['exakt']}, ±1 Quartal {s['pm1']}, "
-                f"±2 Quartale {s['pm2']} (vor 2020 gebaut: {s['vor_2020_gebaut']})")
+                f"±2 Quartale {s['pm2']}; vor 2020 gebaut {s['vor_2020_gebaut']}, davon als „vor 2020“ erkannt {s['vor_2020_erkannt']}")
         X, y, _ = training_rows(series, lab, qs)
         clf = fit(X, y)
         joblib.dump({"clf": clf, "quartale": qs}, model_f)
@@ -263,13 +291,14 @@ def run(job, cfg: dict):
         for r in regs:
             series = load_series(cache[r][2], cache[r][1])
             dated = date_all(m["clf"], series, m["quartale"])
-            for fid, ((q, before), pr) in dated.items():
-                con.execute("""INSERT INTO ground_history_q (fid, bau_quartal, vor_2020, konfidenz, serie, modell, updated)
-                               VALUES (%s, %s, %s, %s, %s, 'history_q', now())
+            for fid, ((q, before), pr, prov) in dated.items():
+                con.execute("""INSERT INTO ground_history_q (fid, bau_quartal, vor_2020, vorlaeufig, konfidenz, serie, modell, updated)
+                               VALUES (%s, %s, %s, %s, %s, %s, 'history_q', now())
                                ON CONFLICT (fid) DO UPDATE SET bau_quartal = EXCLUDED.bau_quartal, vor_2020 = EXCLUDED.vor_2020,
-                                 konfidenz = EXCLUDED.konfidenz, serie = EXCLUDED.serie, updated = now()""",
-                            [fid, q, before, float(np.nanmax(pr)) if np.isfinite(pr).any() else None,
+                                 vorlaeufig = EXCLUDED.vorlaeufig, konfidenz = EXCLUDED.konfidenz, serie = EXCLUDED.serie, updated = now()""",
+                            [fid, q, before, prov, float(np.nanmax(pr)) if np.isfinite(pr).any() else None,
                              json.dumps({qq: (None if np.isnan(v) else round(float(v), 3)) for qq, v in zip(m["quartale"], pr)})])
             n = sum(1 for v in dated.values() if v[0][0])
+            n_prov = sum(1 for v in dated.values() if v[2])
             job.log(f"{r}: {n} Anlagen mit Bauquartal, {sum(1 for v in dated.values() if v[0][1])} vor 2020, "
-                    f"{sum(1 for v in dated.values() if not v[0][0] and not v[0][1])} ohne Datum")
+                    f"{sum(1 for v in dated.values() if not v[0][0] and not v[0][1])} ohne Datum, {n_prov} vorläufig (jüngstes Quartal)")

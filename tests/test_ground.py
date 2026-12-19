@@ -1647,6 +1647,16 @@ def test_history_q_features_dating_and_training():
     res = hq.crossval(series, lab, qs)
     s = hq.error_summary(res, qs)
     assert s["anlagen"] == 20 and s["exakt"] == 20
+    # end of the series: a high run shorter than `hold` dates provisionally; the lead-in year 2019 counts as before 2020
+    q19 = hq.quarters(2019, dt.date(2022, 1, 15))
+    pe = np.array([0.1] * 11 + [0.9])
+    assert hq.date_from_probs(pe, q19) == ("2021-10", False) and hq.provisional(pe, "2021-10", q19)
+    assert hq.date_from_probs(pe, q19, tail=False) == (None, False)
+    assert not hq.provisional(np.array([0.1] * 10 + [0.9, 0.9]), "2021-07", q19)
+    assert hq.before_report("2019-07", False) == (None, True) and hq.before_report("2020-04", False) == ("2020-04", False)
+    old = {"o": ({q: pv for q in q19}, {q: ring for q in q19})}
+    X, y, _ = hq.training_rows(old, {"o": "2015-01"}, q19)              # built before the series: positive throughout
+    assert len(X) == 12 and y.all()
 
 
 def test_pc_items_and_shared_earthpv_composite(monkeypatch):
