@@ -399,6 +399,8 @@ def run(job, cfg: dict):
         else f"km{int(km)}{'' if wc_on else '-ohne-wc'}"
     if p.get("compare_engine"):                  # test: a second engine's tiles in their own folder, nothing stored
         variant = (variant + "-" if variant else "") + engine + (f"-{p['tag']}" if p.get("tag") else "")
+    if engine == "lokal" and (p.get("model") or cfg.get("ground_scan_model")) == "kette" and not p.get("compare_engine"):
+        variant = (variant + "-" if variant else "") + "kette"        # own folder: older Eurac/openEO tiles are not reused
     d = os.path.join(base, "scan", month, variant) if variant else os.path.join(base, "scan", month)
     os.makedirs(d, exist_ok=True)
     sp = os.path.join(d, "state.json")
@@ -411,7 +413,8 @@ def run(job, cfg: dict):
     job.done = len(state.get("done", []))
     if engine == "lokal":
         from . import local_s2
-        local_s2.run_tiles(job, dict(cfg, ground_scan_worldcover=wc_on), ts, start, end, d, state, save_state)
+        local_s2.run_tiles(job, dict(cfg, ground_scan_worldcover=wc_on, **({"ground_scan_model": p["model"]} if p.get("model") else {})),
+                           ts, start, end, d, state, save_state)
     else:
         conn = connect(cfg, job.log)
         run_tiles(conn, ts, start, end, d, cfg, job, state, save_state)

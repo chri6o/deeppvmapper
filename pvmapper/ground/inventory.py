@@ -35,6 +35,15 @@ REGIONS = {
                        "register_area": "Brandenburg"},
     "cz": {"cc": "CZ", "name": "Česko", "geofabrik": "europe/czech-republic"},
 }
+# all of Poland (Christoph, 19.12.2026): the 16 voivodeships, Geofabrik extract name → Polish name
+PL_VOIVODESHIPS = {"dolnoslaskie": "Dolnośląskie", "kujawsko-pomorskie": "Kujawsko-Pomorskie", "lodzkie": "Łódzkie",
+                   "lubelskie": "Lubelskie", "lubuskie": "Lubuskie", "malopolskie": "Małopolskie", "mazowieckie": "Mazowieckie",
+                   "opolskie": "Opolskie", "podkarpackie": "Podkarpackie", "podlaskie": "Podlaskie", "pomorskie": "Pomorskie",
+                   "slaskie": "Śląskie", "swietokrzyskie": "Świętokrzyskie", "warminsko-mazurskie": "Warmińsko-Mazurskie",
+                   "zachodniopomorskie": "Zachodniopomorskie"}
+for _k, _n in PL_VOIVODESHIPS.items():
+    REGIONS[f"pl-{_k}"] = {"cc": "PL", "name": _n, "geofabrik": f"europe/poland/{_k}", "register": "mioze",
+                           "register_area": _n.lower()}
 ROOF = {"roof", "rooftop", "roofs"}
 FLOAT = {"water", "floating"}
 
