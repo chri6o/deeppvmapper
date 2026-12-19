@@ -26,11 +26,18 @@ BANDS = ["blue", "green", "red", "nir", "swir16", "swir22"]        # B02, B03, B
 BAD_SCL = [0, 1, 3, 8, 9, 10, 11]
 
 
-def pick(items: list[dict], per_month: int) -> list[dict]:
-    """the clearest `per_month` scenes of every month"""
+def period_of(date: str, period: str = "monat") -> str:
+    """'2026-08-14…' → '2026-08' (month) or '2026-07' (first month of the quarter)"""
+    if period == "quartal":
+        return f"{date[:4]}-{(int(date[5:7]) - 1) // 3 * 3 + 1:02d}"
+    return date[:7]
+
+
+def pick(items: list[dict], per_month: int, period: str = "monat") -> list[dict]:
+    """the clearest `per_month` scenes of every month (or quarter)"""
     by: dict[str, list] = {}
     for it in items:
-        by.setdefault(it["properties"]["datetime"][:7], []).append(it)
+        by.setdefault(period_of(it["properties"]["datetime"], period), []).append(it)
     out = []
     for m in sorted(by):
         out += sorted(by[m], key=lambda i: i["properties"].get("eo:cloud_cover", 100))[:per_month]
@@ -74,7 +81,7 @@ def scene(it: dict, g: dict) -> np.ndarray | None:
     return x
 
 
-def group_series(fc: dict, start: str, end: str, cfg: dict, cancel=None) -> str:
+def group_series(fc: dict, start: str, end: str, cfg: dict, cancel=None, period: str = "monat", per_period: int | None = None) -> str:
     """openEO-style JSON for the features of fc"""
     from shapely.geometry import shape
     from shapely.ops import unary_union
@@ -84,12 +91,12 @@ def group_series(fc: dict, start: str, end: str, cfg: dict, cancel=None) -> str:
     g = local_s2.grid(bbox, 20)
     masks = masks_for(fc, g)
     items = local_s2.search(bbox, start, end, float(cfg.get("ground_history_local_max_cloud", 60)))
-    items = pick(items, int(cfg.get("ground_history_local_per_month", 4)))
+    items = pick(items, per_period or int(cfg.get("ground_history_local_per_month", 4)), period)
     by_month: dict[str, list] = {}
     with ThreadPoolExecutor(int(cfg.get("ground_local_threads", 24))) as ex:
         for it, x in zip(items, ex.map(lambda i: scene(i, g), items)):
             if x is not None:
-                by_month.setdefault(it["properties"]["datetime"][:7], []).append(x)
+                by_month.setdefault(period_of(it["properties"]["datetime"], period), []).append(x)
             if cancel:
                 cancel()
     out = {}
@@ -107,7 +114,8 @@ def group_series(fc: dict, start: str, end: str, cfg: dict, cancel=None) -> str:
     return json.dumps(out)
 
 
-def run_groups(job, cfg: dict, groups: list, d: str, start: str, end: str) -> dict[int, str]:
+def run_groups(job, cfg: dict, groups: list, d: str, start: str, end: str, period: str = "monat",
+               per_period: int | None = None) -> dict[int, str]:
     """one group after the other, results kept as <d>/teil<i>.json (restartable; another grouping starts afresh)"""
     from .rerank import geometries
     os.makedirs(d, exist_ok=True)
@@ -127,7 +135,7 @@ def run_groups(job, cfg: dict, groups: list, d: str, start: str, end: str) -> di
             job.check_cancel()
             t0 = time.time()
             try:
-                text = group_series(geometries(grp), start, end, cfg, job.check_cancel)
+                text = group_series(geometries(grp), start, end, cfg, job.check_cancel, period, per_period)
             except Exception as e:                                      # noqa: BLE001
                 if type(e).__name__ == "Cancelled":
                     raise

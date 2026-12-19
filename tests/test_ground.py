@@ -1624,3 +1624,26 @@ def test_two_of_three(monkeypatch):
     pv, info = local_s2.two_of_three(g, None, "2026-07-01", "2026-10-01", None, {})
     assert pv[15, 15] == 1 and pv[65, 15] == 1 and pv[15, 65] == 0                             # C: EarthPV alone
     assert info["s1_szenen"] == 3 and info["eurac_px"] == 800
+
+
+def test_history_q_features_dating_and_training():
+    from pvmapper.ground import history_q as hq
+    import datetime as dt
+    qs = hq.quarters(2020, dt.date(2022, 1, 15))
+    assert qs[0] == "2020-01" and qs[-1] == "2021-10" and hq.qlabel("2021-10") == "2021-Q4"
+    field, pv, ring = [500, 600, 400, 2500, 1800, 1000], [700, 650, 600, 1200, 1500, 1300], [500, 600, 400, 2500, 1800, 1000]
+    z = {q: (field if q < "2021-01" else pv) for q in qs}
+    r = {q: ring for q in qs}
+    F = hq.series_features(z, r, qs)
+    assert F.shape == (8, len(hq.FEATURES)) and F[0, 2] == 0 and F[5, 2] < -0.2 and F[5, 9] < -0.3
+    p = np.array([0.1, 0.2, 0.1, 0.3, 0.9, 0.8, 0.95, 0.9])
+    assert hq.date_from_probs(p, qs) == ("2021-01", False)
+    assert hq.date_from_probs(np.full(8, 0.9), qs) == (None, True)
+    series = {f"a{i}": (z, r) for i in range(20)}
+    series.update({f"b{i}": ({q: field for q in qs}, r) for i in range(20)})
+    lab = {f"a{i}": "2021-01" for i in range(20)}
+    X, y, g = hq.training_rows(series, lab, qs)
+    assert len(X) == 20 * 7 and y.sum() == 20 * 4                       # the quarter before the build quarter left out
+    res = hq.crossval(series, lab, qs)
+    s = hq.error_summary(res, qs)
+    assert s["anlagen"] == 20 and s["exakt"] == 20

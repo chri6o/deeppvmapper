@@ -411,6 +411,13 @@ Voreinstellung 8.000) gegen eine Schätzung und bucht die Kosten fertiger und fe
   (Sonstiges 2, Brache, Dach, Gewächshaus). Hochgerechnet ≈ 575 echte Anlagen, die weder in OSM noch in GRW stehen, und
   ≈ 35 Fehlfunde; Endliste (754 Funde an bekannten Anlagen + 613) damit ≈ 97 % echt (95-%-Bereich der Stichprobe: etwa
   95–99 %). Ergebnis ähnlich wie Brandenburg → Kette wird Standard (Entscheidung 18.12.: „erst Polen prüfen, dann Standard“).
+- **Nächste Schritte (Entscheidung Christoph, 19.12.2026):** Kette als Standard der Grobsuche (`ground_scan_model: kette`,
+  eigener Kachelordner `scan/<Monat>/kette`, Overture-Gebäude im Gebäude-Ausschluss); dann ganz Polen (16 Woiwodschaften als
+  Regionen, ≈ 800 Kacheln, ≈ 4 Tage) und parallel die **Quartals-Rückschau ab 2020** (`pvmapper/ground/history_q.py`):
+  je Anlage und Quartal die klarsten Sentinel-2-Szenen (20 m), Merkmale Zaun gegen Ring und gegen den eigenen Anfang,
+  Klassifikator „bis zu diesem Quartal gebaut?“ gelernt an MaStR-Inbetriebnahmen (BB) und GRW-Bauquartalen (PL), Bauquartal
+  = erstes Quartal, ab dem die Wahrscheinlichkeit hoch bleibt. Prüfung: Kreuzvalidierung des Datierungsfehlers, Zubau MW je
+  Quartal gegen das MaStR in Brandenburg.
 - Die Radar-Rückschau und die Flanken laufen danach ebenfalls lokal über `local_s1.py` (noch nicht umgesetzt).
 - Korrektur zum Probelauf: Die Earth-Search-COGs sind schon harmonisiert, obwohl ihre Metadaten noch den Offset −1000
   nennen (Blau im Sommer um 500, nicht 1500). Das Modell bekommt die harmonisierten Werte wie auf CDSE; der Offset wird nur

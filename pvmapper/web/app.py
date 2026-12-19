@@ -25,7 +25,7 @@ from ..jobs import Job, runner
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 
 
-CPU_KINDS = ("ground_inventory", "ground_scan", "ground_capacity", "ground_register", "ground_history", "ground_rerank", "ground_grw", "ground_coarse_model", "ground_chain_eval")     # no GPU, mostly waiting for downloads/openEO: own lane
+CPU_KINDS = ("ground_inventory", "ground_scan", "ground_capacity", "ground_register", "ground_history", "ground_rerank", "ground_grw", "ground_coarse_model", "ground_chain_eval", "ground_history_q")     # no GPU, mostly waiting for downloads/openEO: own lane
 
 
 def lane(job) -> str:
@@ -1051,7 +1051,7 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
     def create_job(body: dict = Body(...)):
         kind = body.get("kind")
         params = body.get("params") or {}
-        if kind not in ("buildings", "area", "train", "ai_masks", "sync", "roofshape", "ground_inventory", "ground_scan", "ground_capacity", "ground_register", "ground_history", "ground_rerank", "ground_fine", "ground_grw", "ground_coarse_model", "ground_chain_eval", "history_eval", "nir_eval", "shape_eval"):
+        if kind not in ("buildings", "area", "train", "ai_masks", "sync", "roofshape", "ground_inventory", "ground_scan", "ground_capacity", "ground_register", "ground_history", "ground_rerank", "ground_fine", "ground_grw", "ground_coarse_model", "ground_chain_eval", "ground_history_q", "history_eval", "nir_eval", "shape_eval"):
             raise HTTPException(400, "unknown job kind")
         if kind == "buildings" and not params.get("input"):
             raise HTTPException(400, "Keine Gebäudedatei gewählt")

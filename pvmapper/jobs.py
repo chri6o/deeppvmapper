@@ -163,6 +163,8 @@ def runner(kind: str):
         from .ground.coarse_model import run
     elif kind == "ground_chain_eval":
         from .ground.chain_eval import run
+    elif kind == "ground_history_q":
+        from .ground.history_q import run
     elif kind == "history_eval":
         from .history_eval import run
     elif kind == "nir_eval":
