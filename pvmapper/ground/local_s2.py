@@ -372,14 +372,21 @@ def two_of_three(g: dict, bbox: list, start: str, end: str, med: np.ndarray, cfg
     return vote.astype(np.float32), info
 
 
-def scan_tile(bbox: list, start: str, end: str, out: str, cfg: dict, log=print, cancel=None) -> dict:
-    """the coarse search for one tile → GeoTIFF `out` (band 1 PV, band 2 WorldCover); returns timings and counts.
-    `ground_scan_model`: 'eurac' (default) or the file name of an own model (coarse_model.py, with Sentinel-1)."""
-    import rasterio
+def prepare_tile(bbox: list, start: str, end: str, cfg: dict, cancel=None):
+    """the download part of a tile (search, reads, median): runs ahead for the next tile while the models of the current
+    one compute (Christoph, 19.12.2026: preload the next images during the evaluation)"""
     g = grid(bbox)
     set_source(cfg)
     model = cfg.get("ground_scan_model") or "eurac"
     med, info = s2_median(g, bbox, start, end, cfg, cancel, keep_epv=12 if model == "kette" else 0)
+    return g, med, info
+
+
+def finish_tile(bbox: list, start: str, end: str, out: str, cfg: dict, prep, cancel=None) -> dict:
+    """the model part of a tile → GeoTIFF `out` (band 1 PV, band 2 WorldCover)"""
+    import rasterio
+    g, med, info = prep
+    model = cfg.get("ground_scan_model") or "eurac"
     T = info["sekunden"]
     t0 = time.time()                                    # classifier and clean-up
     if model == "eurac":
@@ -408,30 +415,55 @@ def scan_tile(bbox: list, start: str, end: str, out: str, cfg: dict, log=print, 
     return dict(info, pv_px=int(np.nansum(pv)), gueltig=round(float(valid.mean()), 3), modell=model)
 
 
+def scan_tile(bbox: list, start: str, end: str, out: str, cfg: dict, log=print, cancel=None) -> dict:
+    """the coarse search for one tile, without overlap. `ground_scan_model`: 'eurac' (default), 'kette' or the file name
+    of an own model (coarse_model.py, with Sentinel-1)."""
+    return finish_tile(bbox, start, end, out, cfg, prepare_tile(bbox, start, end, cfg, cancel), cancel)
+
+
 def run_tiles(job, cfg: dict, todo: list[dict], start: str, end: str, d: str, state: dict, save_state):
-    """local counterpart of coarse.run_tiles: one tile after the other, restartable (finished tiles are kept)"""
-    for t in todo:
-        f = os.path.join(d, t["id"] + ".tif")
-        if os.path.exists(f):
-            continue
-        job.check_cancel()
-        t0 = time.time()
-        try:
-            r = scan_tile(t["bbox"], start, end, f, cfg, job.log, job.check_cancel)
-        except Exception as e:                                          # noqa: BLE001
-            if type(e).__name__ in ("Cancelled", "JobCancelled") or job._cancel.is_set():
-                raise
-            job.log(f"Kachel {t['id']}: {type(e).__name__}: {str(e)[:200]}")
-            state.setdefault("failed", []).append(t["id"])
-            job.step(fehler=1)
+    """local counterpart of coarse.run_tiles, restartable (finished tiles are kept). The downloads of the next tile run
+    while the models of the current one compute (`ground_scan_prefetch`, default on)."""
+    from concurrent.futures import ThreadPoolExecutor
+    pending = [t for t in todo if not os.path.exists(os.path.join(d, t["id"] + ".tif"))]
+    ahead = bool(cfg.get("ground_scan_prefetch", True))
+    ex = ThreadPoolExecutor(1)
+    prep = lambda t: ex.submit(prepare_tile, t["bbox"], start, end, cfg, job.check_cancel)    # noqa: E731
+    fut = prep(pending[0]) if pending and ahead else None
+    t0 = time.time()
+    try:
+        for i, t in enumerate(pending):
+            f = os.path.join(d, t["id"] + ".tif")
+            job.check_cancel()
+            try:
+                p = fut.result() if ahead else prepare_tile(t["bbox"], start, end, cfg, job.check_cancel)
+            except Exception as e:                                      # noqa: BLE001
+                p = e
+            fut = prep(pending[i + 1]) if ahead and i + 1 < len(pending) else None
+            try:
+                if isinstance(p, Exception):
+                    raise p
+                r = finish_tile(t["bbox"], start, end, f, cfg, p, job.check_cancel)
+            except Exception as e:                                      # noqa: BLE001
+                if type(e).__name__ in ("Cancelled", "JobCancelled") or job._cancel.is_set():
+                    raise
+                job.log(f"Kachel {t['id']}: {type(e).__name__}: {str(e)[:200]}")
+                state.setdefault("failed", []).append(t["id"])
+                job.step(fehler=1)
+                save_state()
+                t0 = time.time()
+                continue
+            del p
+            state.setdefault("seconds", {})[t["id"]] = round(time.time() - t0)
+            state.setdefault("done", []).append(t["id"])
+            state.setdefault("lokal", {})[t["id"]] = r
+            job.step(kacheln=1)
             save_state()
-            continue
-        state.setdefault("seconds", {})[t["id"]] = round(time.time() - t0)
-        state.setdefault("done", []).append(t["id"])
-        state.setdefault("lokal", {})[t["id"]] = r
-        job.step(kacheln=1)
-        save_state()
-        if len(state["done"]) <= 2 or len(state["done"]) % 10 == 0:
-            s = r["sekunden"]
-            job.log(f"Kachel {t['id']}: {r['szenen_genutzt']}/{r['szenen']} Szenen, {r['pv_px']} PV-Pixel, "
-                    f"{(time.time() - t0) / 60:.1f} min (lesen {s['lesen']:.0f} s, Median {s['median']:.0f} s, Modell {s['modell']:.0f} s)")
+            if len(state["done"]) <= 2 or len(state["done"]) % 10 == 0:
+                s = r["sekunden"]
+                job.log(f"Kachel {t['id']}: {r['szenen_genutzt']}/{r['szenen']} Szenen, {r['pv_px']} PV-Pixel, "
+                        f"{(time.time() - t0) / 60:.1f} min (lesen {s['lesen']:.0f} s, Median {s['median']:.0f} s, "
+                        f"Modell {s['modell']:.0f} s" + (", Bilder der nächsten Kachel parallel)" if ahead else ")"))
+            t0 = time.time()
+    finally:
+        ex.shutdown(wait=True, cancel_futures=True)     # a running read stops at its next cancel check

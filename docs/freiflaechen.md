@@ -471,3 +471,9 @@ dem Repo der Autoren (`clausmichele/openEO_photovoltaic`, `random_forest_median_
   - Reicht eine hohe Folge bis ans Ende der Reihe, wird sie datiert und als `vorlaeufig` markiert.
   - Neufunde: Funde der Suche, die nicht verworfen sind, sind bereits Teil der Liste und werden mitdatiert.
   - Der Bericht nennt zusätzlich `mastr_zugeordnet_mw` (nur MaStR-Einheiten, die einer Anlage der Liste zugeordnet sind).
+
+### Vorladen der nächsten Kachel (19.12.2026)
+
+Vorschlag Christoph: Bilder der nächsten Kachel laden, während die Modelle der aktuellen rechnen. `local_s2.run_tiles` teilt jede Kachel in
+`prepare_tile` (Suche, Lesen, Median) und `finish_tile` (Modelle, WorldCover, GeoTIFF); ein Hintergrund-Thread bereitet die nächste Kachel vor.
+Abschaltbar mit `ground_scan_prefetch: false`. Erwartung: statt Lesen + Rechnen (~4,7 min) etwa das Längere von beiden (~2,5–3 min je Kachel).

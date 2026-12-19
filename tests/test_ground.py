@@ -1676,3 +1676,37 @@ def test_pc_items_and_shared_earthpv_composite(monkeypatch):
     g = local_s2.grid([17.70, 52.40, 17.72, 52.41])
     med, info = local_s2.s2_median(g, None, "2026-07-01", "2026-10-01", {"ground_local_threads": 4}, keep_epv=12)
     assert med[0, 0, 0] == pytest.approx(500) and int(info["earthpv_komposit"][0, 0, 0]) == 1500
+
+
+def test_local_run_tiles_prefetches_next_tile(tmp_path, monkeypatch):
+    import threading
+    events, lock = [], threading.Lock()
+
+    def prep(bbox, start, end, cfg, cancel=None):
+        with lock:
+            events.append(("lesen", bbox[0]))
+        if bbox[0] == 2:
+            raise OSError("TEST read failed")
+        return ("g", bbox[0], {"sekunden": {"lesen": 1, "median": 1}})
+
+    def fin(bbox, start, end, out, cfg, p, cancel=None):
+        __import__("time").sleep(0.05)                     # the next tile's read starts meanwhile
+        with lock:
+            events.append(("modell", bbox[0]))
+        open(out, "w").close()
+        p[2]["sekunden"]["modell"] = 1
+        return dict(p[2], szenen=1, szenen_genutzt=1, pv_px=0)
+
+    monkeypatch.setattr(local_s2, "prepare_tile", prep)
+    monkeypatch.setattr(local_s2, "finish_tile", fin)
+
+    class J:
+        _cancel = threading.Event()
+        def check_cancel(self): pass
+        def log(self, m): pass
+        def step(self, **k): pass
+    todo = [{"id": f"T{i}", "bbox": [i, 0, 1, 1]} for i in range(4)]
+    state = {}
+    local_s2.run_tiles(J(), {}, todo, "a", "b", str(tmp_path), state, lambda: None)
+    assert state["done"] == ["T0", "T1", "T3"] and state["failed"] == ["T2"]
+    assert events.index(("lesen", 1)) < events.index(("modell", 0))   # tile 1 read while tile 0 computes
