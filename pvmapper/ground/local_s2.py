@@ -297,6 +297,27 @@ def eurac(med: np.ndarray, cfg: dict) -> np.ndarray:
     return opening(predict(med, model_path(cfg), int(cfg.get("ground_local_onnx_threads", 0))))
 
 
+def two_of_three(g: dict, bbox: list, start: str, end: str, med: np.ndarray, cfg: dict, cancel=None):
+    """PV where at least two of Eurac, EarthPV (≥ 0.3) and the own Sentinel-1/-2 model (≥ its threshold) agree.
+    Brandenburg and Wielkopolskie 12/2026: as many plants as Eurac with a third of its false alarms; with the building
+    exclusion 97–99 % of the final list real."""
+    from . import coarse_model, earthpv
+    t0 = time.time()
+    eu = eurac(med, cfg).astype(bool)
+    name = cfg.get("ground_kette_model") or "grob-s1s2-v2-2026-12-05.joblib"
+    m = coarse_model.load(name, cfg)
+    feat, _, info = coarse_model.stack(g, bbox, start, end, cfg, med, cancel)
+    own = opening(np.nan_to_num(coarse_model.predict_proba(m, feat)) >= float(m["threshold"])).astype(bool)
+    t1 = time.time()
+    comp = earthpv.composite(g, bbox, start, end, cfg, cancel)
+    pe = earthpv.predict(comp, cfg)
+    epv = opening(np.nan_to_num(pe) >= float(cfg.get("ground_earthpv_threshold", earthpv.THRESHOLD))).astype(bool)
+    vote = (eu.astype(np.uint8) + own + epv) >= 2
+    info.update(eurac_px=int(eu.sum()), eigen_px=int(own.sum()), earthpv_px=int(epv.sum()),
+                s1_und_eigen_s=round(t1 - t0), earthpv_s=round(time.time() - t1))
+    return vote.astype(np.float32), info
+
+
 def scan_tile(bbox: list, start: str, end: str, out: str, cfg: dict, log=print, cancel=None) -> dict:
     """the coarse search for one tile → GeoTIFF `out` (band 1 PV, band 2 WorldCover); returns timings and counts.
     `ground_scan_model`: 'eurac' (default) or the file name of an own model (coarse_model.py, with Sentinel-1)."""
@@ -308,11 +329,14 @@ def scan_tile(bbox: list, start: str, end: str, out: str, cfg: dict, log=print, 
     model = cfg.get("ground_scan_model") or "eurac"
     if model == "eurac":
         pv = eurac(med, cfg).astype(np.float32)
+    elif model == "kette":                              # two of three (18.12.2026, docs/freiflaechen.md)
+        pv, extra = two_of_three(g, bbox, start, end, med, cfg, cancel)
+        info.update(extra)
     else:
         from . import coarse_model
         pv, extra = coarse_model.scan(g, bbox, start, end, med, model, cfg, cancel)
         info.update(extra)
-    valid = ~np.isnan(med[0]) if model == "eurac" else np.isfinite(pv)
+    valid = ~np.isnan(med[0]) if model in ("eurac", "kette") else np.isfinite(pv)
     T["modell"] = round(time.time() - t0, 1)
 
     wc = worldcover(g, bbox) if cfg.get("ground_scan_worldcover", True) else None

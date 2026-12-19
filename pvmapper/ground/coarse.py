@@ -455,6 +455,14 @@ def run(job, cfg: dict):
                 m = raster_mask(g, pv.shape, aff, crs)
                 wc_info.append(worldcover_shares(wc, m))
         bld = inventory.extract_buildings(pbf, os.path.join(d, t["id"]), polys) if (pbf and polys) else []
+        if polys and cfg.get("ground_overture", True):     # Overture footprints too (roofs missing in OSM, 18.12.2026)
+            try:
+                from . import overture
+                if not state.get("overture"):
+                    state["overture"] = overture.latest_release()
+                bld = bld + overture.buildings(t["bbox"], state["overture"], os.path.join(d, "overture", t["id"] + ".npz"))
+            except Exception as e:                                  # noqa: BLE001
+                job.log(f"Overture {t['id']}: {type(e).__name__}: {str(e)[:150]} – nur OSM-Gebäude")
         n = match(con, polys, month, cc, key, cfg, bld, wc_info)
         for k2, v in n.items():
             total[k2] = total.get(k2, 0) + v

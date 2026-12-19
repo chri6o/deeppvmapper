@@ -9,7 +9,7 @@ from shapely.geometry import Polygon, box
 from pvmapper.ground import inventory as inv
 from pvmapper.ground import store
 
-CFG = {"ground_min_ha": 0.5, "ground_max_building_share": 0.2, "ground_scan_engine": "openeo"}
+CFG = {"ground_min_ha": 0.5, "ground_max_building_share": 0.2, "ground_scan_engine": "openeo", "ground_overture": False}
 DSN = os.environ.get("PVMAPPER_GROUND_TEST_DSN", "postgresql://postgres@/pvmapper_ground_test?host=/tmp&port=5433")
 D = 1 / 111320                         # ≈ 1 m in degrees of latitude
 
@@ -1608,3 +1608,19 @@ def test_chain_eval_reopen_and_s2chip(con, monkeypatch):
                         lambda h, g, **k: np.full((g["height"], g["width"]), 4 if h == "scl" else 800, np.uint16))
     data, date = s2chip.render(sq(13.40, 52.40, 120), "neu", today=dt.date(2026, 12, 18))
     assert data[:2] == bytes([0xFF, 0xD8]) and date == "2026-10-01"
+
+
+def test_two_of_three(monkeypatch):
+    from pvmapper.ground import coarse_model, earthpv
+    g = local_s2.grid([17.70, 52.40, 17.72, 52.41])
+    shp = (g["height"], g["width"])
+    blk = lambda r, c: np.pad(np.ones((20, 20)), ((r, shp[0] - r - 20), (c, shp[1] - c - 20)))   # noqa: E731
+    monkeypatch.setattr(local_s2, "eurac", lambda med, cfg: blk(10, 10) + blk(60, 10))           # A and B
+    monkeypatch.setattr(coarse_model, "load", lambda n, cfg: {"threshold": 0.7})
+    monkeypatch.setattr(coarse_model, "stack", lambda *a, **k: (None, None, {"s1_szenen": 3}))
+    monkeypatch.setattr(coarse_model, "predict_proba", lambda m, f: blk(10, 10) * 0.9)          # A
+    monkeypatch.setattr(earthpv, "composite", lambda *a, **k: None)
+    monkeypatch.setattr(earthpv, "predict", lambda c, cfg: blk(60, 10) * 0.9 + blk(10, 60) * 0.9)  # B and C
+    pv, info = local_s2.two_of_three(g, None, "2026-07-01", "2026-10-01", None, {})
+    assert pv[15, 15] == 1 and pv[65, 15] == 1 and pv[15, 65] == 0                             # C: EarthPV alone
+    assert info["s1_szenen"] == 3 and info["eurac_px"] == 800

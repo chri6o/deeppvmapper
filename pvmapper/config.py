@@ -66,7 +66,12 @@ DEFAULTS = {
     "ground_scan_skip_months": [12, 1, 2],   # windows ending in these months are skipped (snow, clouds, low sun)
     "ground_scan_worldcover": True,   # second band with ESA WorldCover 2021 per pixel (confidence, not a hard mask)
     "ground_tile_km": 20,             # tile edge (the Eurac process was validated up to 20 km)
-    "ground_scan_engine": "lokal",    # coarse search on the PC from Earth Search COGs ('lokal', 04.12.2026) or via 'openeo'
+    "ground_scan_engine": "lokal",
+    "ground_scan_model": "kette",     # local engine: 'kette' = two of Eurac, EarthPV, own model (18.12.2026); or 'eurac'
+    "ground_kette_model": "grob-s1s2-v2-2026-12-05.joblib",
+    "ground_earthpv_python": "/home/claude/epv/venv/bin/python",          # EarthPV environment (tools/earthpv_infer.py)
+    "ground_earthpv_checkpoint": "/home/claude/epv/earthpv_segmentation_v28.ckpt",
+    "ground_overture": True,          # Overture building footprints in the building exclusion    # coarse search on the PC from Earth Search COGs ('lokal', 04.12.2026) or via 'openeo'
     "ground_local_threads": 24,       # parallel reads of COG windows (local engine)
     "ground_local_max_cloud": 85,     # scene cloud cover filter, as in the Eurac process
     "ground_history_engine": "lokal", # Sentinel-2 history of the fences on the PC ('lokal') or via 'openeo'
