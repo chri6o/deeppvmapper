@@ -391,7 +391,8 @@ def run(job, cfg: dict):
     engine = p.get("engine") or cfg.get("ground_scan_engine", "lokal")    # 'lokal' (PC, Earth Search) or 'openeo'
     de = lambda x: f"{x:,.0f}".replace(",", ".")                     # noqa: E731
     job.log(f"Grobsuche {reg['name']} {month} (Fenster {start} – {end}): {len(ts)} Kacheln, {de(km2)} km², "
-            + ("lokal auf dem PC (Sentinel-2 von Earth Search)" if engine == "lokal"
+            + ("lokal auf dem PC (Sentinel-2 von "
+               + ("Earth Search" if (p.get("s2_source") or cfg.get("ground_s2_source")) == "earthsearch" else "Planetary Computer") + ")" if engine == "lokal"
                else f"openEO, geschätzt {de(km2 * CREDITS_PER_KM2)} Credits"))
     if p.get("dry_run"):
         return
@@ -413,7 +414,9 @@ def run(job, cfg: dict):
     job.done = len(state.get("done", []))
     if engine == "lokal":
         from . import local_s2
-        local_s2.run_tiles(job, dict(cfg, ground_scan_worldcover=wc_on, **({"ground_scan_model": p["model"]} if p.get("model") else {})),
+        over = {k2: p[k1] for k1, k2 in (("model", "ground_scan_model"), ("s2_source", "ground_s2_source"),
+                                          ("threads", "ground_local_threads")) if p.get(k1)}
+        local_s2.run_tiles(job, dict(cfg, ground_scan_worldcover=wc_on, **over),
                            ts, start, end, d, state, save_state)
     else:
         conn = connect(cfg, job.log)
