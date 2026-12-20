@@ -28,6 +28,7 @@ STATIC = os.path.join(os.path.dirname(__file__), "static")
 CPU_KINDS = ("ground_inventory", "ground_scan", "ground_capacity", "ground_register", "ground_history", "ground_rerank", "ground_grw", "ground_coarse_model", "ground_chain_eval", "ground_history_q")     # no GPU, mostly waiting for downloads/openEO: own lane
 
 
+RESUME_KINDS = ("ground_extend",)     # net-lane jobs that also continue after a restart (done areas are skipped)
 _nominatim_lock = threading.Lock()
 _nominatim_last = [0.0]
 
@@ -68,7 +69,7 @@ class JobManager:
                 try:
                     job = Job.load(jd, jid)
                     if job.status in ("running", "queued"):
-                        if job.kind in CPU_KINDS:       # ground jobs resume where they stopped (tiles, downloads, results kept)
+                        if job.kind in CPU_KINDS + RESUME_KINDS:   # ground jobs resume where they stopped (results kept)
                             job.log("Dienst neu gestartet – Auftrag wird fortgesetzt.")
                             self.jobs[jid] = job
                             self.submit(job)
