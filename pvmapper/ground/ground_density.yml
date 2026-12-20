@@ -55,3 +55,7 @@ pvgis:
   url: https://re.jrc.ec.europa.eu/api/v5_3/PVcalc
   loss_pct: 14
   grid_deg: 0.1           # one PVGIS request per grid cell (cached)
+
+# module area from orthophoto windows (ortho.py): the segmentation over-reads it – MaStR Brandenburg 20.12.2026 (32 plants,
+# module share ≥ 20 %): estimate +31 %, after the factor ±15 % (fence × density ±25 %). Recalibrated per country in ortho calib.
+ortho_modul_faktor: 0.76

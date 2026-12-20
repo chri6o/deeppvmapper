@@ -249,6 +249,26 @@ def run_calibration(con, cfg: dict, log=print) -> dict:
             ratios.setdefault(land, []).append(a_s2 / a_fence)
     cal = calibrate(rows, ratios)
     cal["paare"] = len(rows)
+    # module-area factor per country against a register (DE: MaStR): the segmentation over-reads the module area
+    # (Brandenburg 20.12.2026: +31 %, start value 0.76 in ground_density.yml)
+    fac: dict[str, list[float]] = {}
+    for land, mod, kw, typ, bq, v20, bj, fs, z in con.execute("""
+        SELECT f.land, (f.quellen->'luftbild_modul'->>'modul_m2')::float, u.kw, f.typ, q.bau_quartal, q.vor_2020,
+               f.baujahr_schaetzung, f.first_seen, f.flaeche_zaun_m2
+        FROM freiflaeche f JOIN (SELECT m.fid, sum(coalesce(r.brutto_kw, r.netto_kw)) kw FROM ground_register_match m
+                                 JOIN ground_register r USING (source, unit_id) GROUP BY m.fid) u ON u.fid = f.id
+        LEFT JOIN ground_history_q q ON q.fid = f.id
+        WHERE f.pruefstatus <> 'verworfen' AND (f.quellen->'luftbild_modul'->>'genutzt')::boolean
+          AND (f.quellen->'luftbild_modul'->>'anteil')::float >= 0.2""").fetchall():
+        row = {"typ": typ, "flaeche_module_m2": mod, "bau_quartal": bq, "vor_2020": v20, "baujahr_schaetzung": bj, "first_seen": fs,
+               "flaeche_zaun_m2": z, "herkunft": "bestand_osm"}
+        e = capacity.estimate(row, dict(c, ortho_modul_faktor=1.0), t)
+        mid = (e["kwp_min"] + e["kwp_max"]) / 2
+        if mid > 0 and kw:
+            fac.setdefault(land, []).append(kw / mid)
+    cal["modul_faktor"] = {land: round(statistics.median(v), 3) for land, v in fac.items() if len(v) >= 15}
+    for land, v in cal["modul_faktor"].items():
+        log(f"Modulflächen-Faktor {land} gegen Register: {v:.2f} (n={len(fac[land])})")
     with open(cal_path(cfg), "w") as f:
         json.dump(cal, f, ensure_ascii=False, indent=1)
     for land, regs in cal["dichte_mwp_je_s2_ha"].items():
@@ -320,8 +340,13 @@ def run(job, cfg: dict):
                             m = measure(det, src, poly, windows(poly, fid, n), res, dbg)
                             share = m.get("anteil") or 0
                             use = m.get("fenster", 0) > 0 and share >= MIN_SHARE
+                            why = None
+                            if not use:
+                                why = "keine Module im Luftbild" if m.get("fenster") else "Luftbild leer"
+                                if m.get("fenster") and not month and bq and bq >= "2023-01":
+                                    why = "Luftbild vermutlich älter als der Bau"     # date unknown, built recently (Rückschau)
                             info = dict(m, genutzt=use, monat=month, quelle=src.id, modul_m2=round(share * (area or 0)) if use else None,
-                                        grund=None if use else ("keine Module im Luftbild" if m.get("fenster") else "Luftbild leer"))
+                                        grund=why)
                             # the module area goes into quellen only; capacity uses it once `ground_ortho_use` is on (after
                             # the check against MaStR/OSM capacities, 20.12.2026)
                             used += use

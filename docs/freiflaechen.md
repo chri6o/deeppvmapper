@@ -587,3 +587,7 @@ Brandenburg zuerst, Methode im Modell verankert: jede Quelle aus `sources.yml`);
   Bauquartal (Rückschau) und eigener Leistung – nichts doppelt gezählt. Jede Speicherung landet in `ground_extend_label`.
 - Training (`step: train`): Pixel in der gespeicherten Fläche 1, außerhalb bis 300 m 0; Gradient Boosting, Schwelle nach F1 auf einem Fünftel der
   Flächen; ab 10 korrigierten Flächen ersetzt das Modell die Regel.
+
+- Modulflächen-Faktor 0,76 (Startwert, `ortho_modul_faktor`); `ortho calib` kalibriert ihn je Land gegen ein Register (ab 15 Anlagen mit Modulanteil
+  ≥ 20 %, DE: MaStR). Ohne Aufnahmedatum (DE): keine Module im Bild und laut Rückschau ab 2023 gebaut → „Luftbild vermutlich älter als der Bau“.
+  Die Modulfläche wirkt weiter erst mit `ground_ortho_use` – vorher der farbunabhängige Belegungsgrad aus dem Reihenmuster (graue/Dünnschicht-Module).

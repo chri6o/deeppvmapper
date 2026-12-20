@@ -169,7 +169,9 @@ def apply(con, region: str, cfg: dict | None = None, log=print, session=None) ->
     for (fid, typ, bj, fs, zaun, mod, herk, has_mod, lat, lon, q, bq, v20, land, reg) in rows:
         lm = (q or {}).get("luftbild_modul") or {}
         if not mod and lm.get("genutzt") and lm.get("modul_m2") and (cfg or {}).get("ground_ortho_use"):
-            mod = lm["modul_m2"]                        # module area from the orthophoto windows (ortho.py)
+            # module area from the orthophoto windows (ortho.py) × factor against a register (per country, else the start value)
+            fac = ((ocal or {}).get("modul_faktor") or {}).get(land) or c.get("ortho_modul_faktor", 1.0)
+            mod = lm["modul_m2"] * fac
         row = {"typ": typ, "baujahr_schaetzung": bj, "first_seen": fs, "flaeche_zaun_m2": zaun, "flaeche_module_m2": mod,
                "herkunft": herk, "geom_module": has_mod, "bau_quartal": bq, "vor_2020": v20, "land": land, "region": reg}
         e = estimate(row, c, tconf, cal, ocal)
