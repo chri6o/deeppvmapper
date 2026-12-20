@@ -516,11 +516,12 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
             from ..ground import history_q as ghq                  # build quarter of the quarterly retrospective
             ghq.schema(con)
             bq = {r[0]: r[1:] for r in con.execute(
-                "SELECT fid, bau_quartal, vor_2020, vorlaeufig, inbetrieb_quartal FROM ground_history_q WHERE fid = ANY(%s)",
+                "SELECT fid, bau_quartal, vor_2020, vorlaeufig, inbetrieb_quartal, vv_kontrast_db FROM ground_history_q WHERE fid = ANY(%s)",
                 [[f["id"] for f in fc["features"]]]).fetchall()}
             for f in fc["features"]:
                 if f["id"] in bq:
-                    q, v20, prov, ib = bq[f["id"]]
+                    q, v20, prov, ib, vv = bq[f["id"]]
+                    f["properties"]["vv_kontrast_db"] = round(vv, 1) if vv is not None else None
                     f["properties"]["bau_quartal"] = ghq.qlabel(q) if q else ("vor 2020" if v20 else None)
                     f["properties"]["inbetrieb_quartal"] = ghq.qlabel(ib) if ib else None
                     f["properties"]["bau_vorlaeufig"] = bool(prov)

@@ -96,6 +96,8 @@ function groundPopup(p) {
     `${p.typ && p.typ !== "unbekannt" ? "<br>Typ: " + esc(p.typ) : ""}${p.baujahr_schaetzung ? "<br>Baujahr: " + p.baujahr_schaetzung : ""}` +
     `${p.bau_quartal ? "<br>Sichtbar ab (Sentinel-2-Rückschau): " + esc(p.bau_quartal) + (p.bau_vorlaeufig ? " (vorläufig)" : "") +
       (p.inbetrieb_quartal ? " · Inbetriebnahme geschätzt: " + esc(p.inbetrieb_quartal) : "") : ""}` +
+    `${p.vv_kontrast_db != null ? "<br>Radar (Sentinel-1, letztes Quartal): VV " + (p.vv_kontrast_db > 0 ? "+" : "") +
+      esc(String(p.vv_kontrast_db).replace(".", ",")) + " dB zur Umgebung" + (p.vv_kontrast_db <= -1.5 ? " – typisch für Modulfelder" : "") : ""}` +
     `${p.first_seen ? "<br><span class=\"muted\">zuerst gesehen (Suche): " + esc(p.first_seen.slice(0, 7)) + "</span>" : ""}` +
     `${p.kwp_min != null ? `<br><b>Leistung (Schätzung): ${fmt(p.kwp_min / 1000, 1)}–${fmt(p.kwp_max / 1000, 1)} MWp</b> DC · AC ${fmt(p.ac_kw_min / 1000, 1)}–${fmt(p.ac_kw_max / 1000, 1)} MW<br><span class="muted">Methode: ${esc(G_METHOD[p.methode] || p.methode)}${p.ertrag_kwh_kwp ? ` · Ertrag ${fmt(p.ertrag_kwh_kwp)} kWh/kWp (PVGIS, fest)` : ""}</span>` : ""}` +
     `${q.osm_leistung_kwp ? "<br>Leistung laut OSM: " + fmt(q.osm_leistung_kwp / 1000, 1) + " MWp (nur Gegencheck)" : ""}` +

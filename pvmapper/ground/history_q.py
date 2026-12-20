@@ -20,7 +20,10 @@ import os
 import numpy as np
 
 FEATURES = ["ndvi_z", "ndvi_r", "d_ndvi", "blau_z", "d_blau", "swir_z", "d_swir", "hell_z", "d_hell",
-            "ndvi_z_vs_start", "d_ndvi_vs_start", "hell_z_vs_start", "q_index"]
+            "ndvi_z_vs_start", "d_ndvi_vs_start", "hell_z_vs_start", "q_index",
+            # Sentinel-1 (dB): fence, fence minus ring, and the contrast against the plant's own start (20.12.2026)
+            "vv_z", "d_vv", "vh_z", "d_vh", "d_vv_vs_start"]
+S1 = 13
 
 
 def quarters(start_year: int = 2020, today: dt.date | None = None) -> list[str]:
@@ -57,13 +60,16 @@ def schema(con):
     # bau_quartal = visible from (Sentinel-2); inbetrieb_quartal = estimated commissioning, bau_quartal + the lag calibrated on
     # the MaStR (Christoph, 20.12.2026: show both, the addition curve uses commissioning)
     con.execute("ALTER TABLE ground_history_q ADD COLUMN IF NOT EXISTS inbetrieb_quartal text")
+    # radar contrast of the latest quarter: VV fence minus ring in dB (module fields about −3 dB), for the review dialog
+    con.execute("ALTER TABLE ground_history_q ADD COLUMN IF NOT EXISTS vv_kontrast_db real")
 
 
 REPORT_FROM = "2020-01"     # reported quarters; the series starts a year earlier as lead-in (19.12.2026: old plants landed in 2020)
 
 
-def series_features(z: dict, r: dict, qs: list[str]) -> np.ndarray:
-    """(len(qs), len(FEATURES)) from per-quarter band means of fence z and ring r ({q: [6 bands]}), NaN where missing"""
+def series_features(z: dict, r: dict, qs: list[str], zs: dict | None = None, rs: dict | None = None) -> np.ndarray:
+    """(len(qs), len(FEATURES)) from per-quarter band means of fence z and ring r ({q: [6 bands]}) and the radar of fence zs
+    and ring rs ({q: [vv, vh] dB}), NaN where missing"""
     def idx(b):
         b = np.asarray(b, float)
         nd = (b[3] - b[2]) / max(b[3] + b[2], 1e-6)
@@ -82,7 +88,26 @@ def series_features(z: dict, r: dict, qs: list[str]) -> np.ndarray:
         out[:, 9] = out[:, 0] - np.median(base_z)
         out[:, 10] = out[:, 2] - np.median(base_d)
         out[:, 11] = out[:, 7] - np.median(base_h)
+    zs, rs, base_v = zs or {}, rs or {}, []
+    for i, q in enumerate(qs):
+        if zs.get(q) and rs.get(q):
+            (vz, hz), (vr, hr) = zs[q], rs[q]
+            out[i, S1:S1 + 4] = [vz, vz - vr, hz, hz - hr]
+            if len(base_v) < 4:
+                base_v.append(vz - vr)
+    if base_v:
+        out[:, S1 + 4] = out[:, S1 + 1] - np.median(base_v)
     return out
+
+
+def has_data(F: np.ndarray) -> np.ndarray:
+    """quarters with optical or radar values"""
+    return ~np.isnan(F[:, 0]) | ~np.isnan(F[:, S1])
+
+
+def feats(v: tuple, qs: list[str]) -> np.ndarray:
+    """series_features of a series entry (fence, ring[, radar fence, radar ring])"""
+    return series_features(v[0], v[1], qs, *(v[2:4] if len(v) > 2 else ()))
 
 
 def date_from_probs(p: np.ndarray, qs: list[str], thr: float = 0.5, hold: int = 2, tail: bool = True):
@@ -139,7 +164,12 @@ def fences(con, region: str) -> list:
 
 
 def load_series(d: str, groups: list) -> dict:
-    """{fid: (fence {q: bands}, ring {q: bands})} from the cached group results"""
+    """{fid: (fence {q: bands}, ring {q: bands}, radar fence, radar ring)} from the cached group results (radar in <d>/s1)"""
+    opt, s1 = _load(d, groups), _load(os.path.join(d, "s1"), groups)
+    return {fid: v + s1.get(fid, ({}, {})) for fid, v in opt.items()}
+
+
+def _load(d: str, groups: list) -> dict:
     out = {}
     for i, grp in enumerate(groups):
         f = os.path.join(d, f"teil{i}.json")
@@ -165,20 +195,32 @@ def training_rows(series: dict, lab: dict, qs: list[str], margin: int = 1):
     for fid, q0 in lab.items():
         if fid not in series:
             continue
-        F = series_features(*series[fid], qs)
+        F = feats(series[fid], qs)
         k0 = 0 if q0 < qs[0] else (qs.index(q0) if q0 in qs else len(qs))     # built before the series: built throughout
         for i in range(len(qs)):
-            if np.isnan(F[i, 0]) or k0 - margin <= i < k0:
+            if not has_data(F)[i] or k0 - margin <= i < k0:
                 continue
             X.append(F[i]), y.append(int(i >= k0)), g.append(fid)
     return np.array(X), np.array(y), np.array(g)
 
 
+class Model:
+    """HGB on the feature columns that have any value in training (a region without radar: its columns are dropped)"""
+
+    def __init__(self, clf, cols):
+        self.clf, self.cols = clf, cols
+
+    def predict_proba(self, X):
+        return self.clf.predict_proba(np.asarray(X)[:, self.cols])
+
+
 def fit(X, y, seed: int = 0):
     from sklearn.ensemble import HistGradientBoostingClassifier
+    X = np.asarray(X)
+    cols = np.flatnonzero(np.isfinite(X).any(axis=0))
     clf = HistGradientBoostingClassifier(max_iter=300, learning_rate=0.08, max_leaf_nodes=31, random_state=seed)
-    clf.fit(X, y)
-    return clf
+    clf.fit(X[:, cols], y)
+    return Model(clf, cols)
 
 
 def date_all(clf, series: dict, qs: list[str], fids=None) -> dict:
@@ -186,9 +228,9 @@ def date_all(clf, series: dict, qs: list[str], fids=None) -> dict:
     for fid in (fids or series):
         if fid not in series:
             continue
-        F = series_features(*series[fid], qs)
+        F = feats(series[fid], qs)
         p = np.full(len(qs), np.nan)
-        ok = ~np.isnan(F[:, 0])
+        ok = has_data(F)
         if ok.any():
             p[ok] = clf.predict_proba(F[ok])[:, 1]
         q, before = date_from_probs(p, qs)
@@ -281,6 +323,11 @@ def run(job, cfg: dict):
             job.log(f"{r}: {len(fs)} Anlagen in {len(groups)} Teilen, Sentinel-2 je Quartal {qlabel(qs[0])}–{qlabel(qs[-1])}")
             job.total, job.done = len(groups), 0
             history_local.run_groups(job, cfg, groups, cache[r][2], start, end, "quartal", per_q)
+            if p.get("radar", True):
+                job.log(f"{r}: Sentinel-1 (Radar) je Quartal")
+                job.total, job.done = len(groups), 0
+                history_local.run_groups(job, cfg, groups, os.path.join(cache[r][2], "s1"), start, end, "quartal",
+                                         int(p.get("s1_per_quarter", 6)), fn=history_local.group_series_s1)
     model_f = os.path.join(base, "modell.joblib")
     if "train" in steps:
         import joblib
@@ -311,13 +358,16 @@ def run(job, cfg: dict):
             series = load_series(cache[r][2], cache[r][1])
             dated = date_all(m["clf"], series, m["quartale"])
             for fid, ((q, before), pr, prov) in dated.items():
-                con.execute("""INSERT INTO ground_history_q (fid, bau_quartal, inbetrieb_quartal, vor_2020, vorlaeufig, konfidenz, serie,
-                                                             modell, updated)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s, 'history_q', now())
+                vv = feats(series[fid], m["quartale"])[:, S1 + 1]
+                vv = float(vv[np.isfinite(vv)][-1]) if np.isfinite(vv).any() else None
+                con.execute("""INSERT INTO ground_history_q (fid, bau_quartal, inbetrieb_quartal, vor_2020, vorlaeufig, vv_kontrast_db,
+                                                             konfidenz, serie, modell, updated)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'history_q', now())
                                ON CONFLICT (fid) DO UPDATE SET bau_quartal = EXCLUDED.bau_quartal, inbetrieb_quartal = EXCLUDED.inbetrieb_quartal,
-                                 vor_2020 = EXCLUDED.vor_2020, vorlaeufig = EXCLUDED.vorlaeufig, konfidenz = EXCLUDED.konfidenz,
-                                 serie = EXCLUDED.serie, updated = now()""",
-                            [fid, q, qshift(q, m.get("versatz", 0)) if q else None, before, prov, float(np.nanmax(pr)) if np.isfinite(pr).any() else None,
+                                 vor_2020 = EXCLUDED.vor_2020, vorlaeufig = EXCLUDED.vorlaeufig, vv_kontrast_db = EXCLUDED.vv_kontrast_db,
+                                 konfidenz = EXCLUDED.konfidenz, serie = EXCLUDED.serie, updated = now()""",
+                            [fid, q, qshift(q, m.get("versatz", 0)) if q else None, before, prov, vv,
+                             float(np.nanmax(pr)) if np.isfinite(pr).any() else None,
                              json.dumps({qq: (None if np.isnan(v) else round(float(v), 3)) for qq, v in zip(m["quartale"], pr)})])
             n = sum(1 for v in dated.values() if v[0][0])
             n_prov = sum(1 for v in dated.values() if v[2])

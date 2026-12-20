@@ -1819,3 +1819,27 @@ def test_mastr_match_nearest_with_gap(con):
     greg.match_mastr(con, "bb")
     m = dict(con.execute("SELECT unit_id, fid FROM ground_register_match").fetchall())
     assert m == {"SEEnear": "ff-de-osm-wa"}                   # the unit between two fences stays unmatched
+
+
+def test_history_q_radar_features_and_series(tmp_path, monkeypatch):
+    from pvmapper.ground import history_q as hq, history_local as hl, local_s1
+    import datetime as dt
+    import json as _j
+    qs = hq.quarters(2020, dt.date(2022, 1, 15))
+    z = {q: [500, 600, 400, 2500, 1800, 1000] for q in qs[:2]}              # optical only in the first two quarters
+    zs = {q: ([-12.0, -18.0] if q < "2021-01" else [-15.0, -21.0]) for q in qs}
+    rs = {q: [-12.0, -18.0] for q in qs}
+    F = hq.feats((z, z, zs, rs), qs)
+    assert hq.has_data(F).all() and np.isnan(F[3, 0])                       # radar keeps the cloudy quarters
+    assert F[0, hq.S1 + 1] == 0 and F[5, hq.S1 + 1] == pytest.approx(-3) and F[5, hq.S1 + 4] == pytest.approx(-3)
+    assert hq.feats((z, z), qs).shape == F.shape                             # without radar: NaN columns
+    # radar series of a group: median of the scenes per quarter, mean per mask
+    fc = {"type": "FeatureCollection", "features": [{"type": "Feature", "geometry": sq(13.0, 52.3, 200).__geo_interface__}]}
+    items = [{"properties": {"datetime": f"2020-0{m}-15T05:00:00Z"}, "assets": {"vv": {"href": "vv"}, "vh": {"href": "vh"}}}
+             for m in (1, 2, 4)]
+    monkeypatch.setattr(local_s1, "search", lambda bbox, a, b: items)
+    monkeypatch.setattr(local_s1, "read_db", lambda href, g: np.full((g["height"], g["width"]), -12.0 if href == "vv" else -18.0,
+                                                                     np.float32))
+    js = _j.loads(hl.group_series_s1(fc, "2020-01-01", "2020-07-01", {}, None, "quartal", 6))
+    assert sorted(js) == ["2020-01-01T00:00:00Z", "2020-04-01T00:00:00Z"] and js["2020-01-01T00:00:00Z"][0] == [-12.0, -18.0]
+    assert len(hl.pick_spread(items * 4, 2, "quartal")) == 4

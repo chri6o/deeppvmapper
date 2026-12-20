@@ -114,8 +114,62 @@ def group_series(fc: dict, start: str, end: str, cfg: dict, cancel=None, period:
     return json.dumps(out)
 
 
+def pick_spread(items: list[dict], n: int, period: str) -> list[dict]:
+    """radar has no clouds: `n` scenes per period spread over it (every k-th by date)"""
+    by: dict[str, list] = {}
+    for it in items:
+        by.setdefault(period_of(it["properties"]["datetime"], period), []).append(it)
+    out = []
+    for m in sorted(by):
+        lst = sorted(by[m], key=lambda i: i["properties"]["datetime"])
+        k = max(1, len(lst) // n)
+        out += lst[::k][:n]
+    return out
+
+
+def group_series_s1(fc: dict, start: str, end: str, cfg: dict, cancel=None, period: str = "quartal",
+                    per_period: int | None = None) -> str:
+    """Sentinel-1 (Planetary Computer, RTC) per period: median of the scenes in dB, mean over each mask → {date: [[vv, vh], …]}
+    (Christoph, 20.12.2026: radar back into the retrospective; sees through clouds and in winter, module fields ~3 dB lower in VV)"""
+    from shapely.geometry import shape
+    from shapely.ops import unary_union
+    from . import local_s1
+    b = unary_union([shape(f["geometry"]) for f in fc["features"]]).bounds
+    m = 0.001
+    bbox = [b[0] - m, b[1] - m, b[2] + m, b[3] + m]
+    g = local_s2.grid(bbox, 20)
+    masks = masks_for(fc, g)
+    items = pick_spread(local_s1.search(bbox, start, end), int(per_period or cfg.get("ground_history_s1_per_quarter", 6)), period)
+
+    def read(it):
+        try:
+            a = it["assets"]
+            return np.stack([local_s1.read_db(a["vv"]["href"], g), local_s1.read_db(a["vh"]["href"], g)])
+        except Exception:                                               # noqa: BLE001 – one scene less
+            return None
+    by: dict[str, list] = {}
+    with ThreadPoolExecutor(int(cfg.get("ground_local_threads", 24))) as ex:
+        for it, x in zip(items, ex.map(read, items)):
+            if x is not None and np.isfinite(x).any():
+                by.setdefault(period_of(it["properties"]["datetime"], period), []).append(x)
+            if cancel:
+                cancel()
+    out = {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        for mon in sorted(by):
+            med = np.nanmedian(np.stack(by[mon]), axis=0)
+            row = []
+            for mk in masks:
+                v = med[:, mk]
+                vals = [float(np.nanmean(v[k])) if np.isfinite(v[k]).any() else None for k in range(2)]
+                row.append(vals if all(a is not None for a in vals) else [None, None])
+            out[f"{mon}-01T00:00:00Z"] = row
+    return json.dumps(out)
+
+
 def run_groups(job, cfg: dict, groups: list, d: str, start: str, end: str, period: str = "monat",
-               per_period: int | None = None) -> dict[int, str]:
+               per_period: int | None = None, fn=None) -> dict[int, str]:
     """one group after the other, results kept as <d>/teil<i>.json (restartable; another grouping starts afresh)"""
     from .rerank import geometries
     os.makedirs(d, exist_ok=True)
@@ -149,7 +203,7 @@ def run_groups(job, cfg: dict, groups: list, d: str, start: str, end: str, perio
             job.check_cancel()
             t0 = time.time()
             try:
-                text = group_series(geometries(grp), start, end, cfg, job.check_cancel, period, per_period)
+                text = (fn or group_series)(geometries(grp), start, end, cfg, job.check_cancel, period, per_period)
             except Exception as e:                                      # noqa: BLE001
                 if type(e).__name__ == "Cancelled":
                     raise

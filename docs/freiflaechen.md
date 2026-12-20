@@ -518,3 +518,12 @@ Entscheidungen Christoph:
   einer Fläche, sonst die nächste Fläche ≤ 300 m, wenn die zweitnächste mindestens 100 m weiter liegt.
   Offen: 68 von Hand bestätigte Funde (524 MW) liegen > 1 km von jeder MaStR-Freiflächeneinheit – prüfen, ob sie im MaStR unter einer anderen Lage
   (z. B. „bauliche Anlagen (sonstige)“, Gewässer) oder ohne passende Koordinate stehen.
+
+### Radar zurück in die Rückschau (Entscheidung Christoph, 20.12.2026)
+
+Seit der Umstellung auf den PC fehlten die Radar-Schritte, die über openEO liefen (Nachprüf-Score, Radar-Rückschau `history_s1`); Radar steckte
+nur noch im eigenen Suchmodell. Jetzt: `history_local.group_series_s1` liest je Quartal 6 über das Quartal verteilte Sentinel-1-RTC-Szenen
+(Planetary Computer, 20 m, VV/VH in dB, Median), Mittel je Zaun und Ring; Cache `<ground>/history_q/<region>/s1/teilN.json`.
+`history_q` bekommt fünf Radar-Merkmale (VV und VH der Fläche, Fläche minus Ring, VV-Kontrast gegen den eigenen Anfang); Quartale ohne
+wolkenfreies Sentinel-2 zählen mit, wenn Radar da ist. Spalten ohne Werte bleiben beim Training außen vor. Der Prüfdialog zeigt wieder den
+Radarkontrast (VV Fläche minus Umgebung im letzten Quartal; Modulfelder um −3 dB). Abschaltbar mit `radar: false`. Der Nachprüf-Score bleibt aus.
