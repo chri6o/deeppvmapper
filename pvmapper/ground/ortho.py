@@ -322,7 +322,8 @@ def photo_sources(poly, cc: str | None, q: dict, cat, fine):
 # -- job ----------------------------------------------------------------------------------------------------------------
 
 def run(job, cfg: dict):
-    """job kind 'ground_ortho': params regions (list), step (measure | calib | all), n (windows), max, redo"""
+    """job kind 'ground_ortho': params regions (list), step (measure | calib | all), n (windows), max, redo, nur_leer (with redo:
+    only areas that had no picture)"""
     from .. import runtime
     from . import capacity, fine, history_q, inventory, store
     p = job.params
@@ -348,6 +349,7 @@ def run(job, cfg: dict):
                 SELECT f.id, ST_AsBinary(f.geom_zaun), f.flaeche_zaun_m2, f.quellen, q.bau_quartal, q.vor_2020
                 FROM freiflaeche f LEFT JOIN ground_history_q q ON q.fid = f.id
                 WHERE f.region = %s AND f.pruefstatus <> 'verworfen'""" + ("" if p.get("redo") else " AND NOT f.quellen ? 'luftbild_modul'")
+                               + (" AND f.quellen->'luftbild_modul'->>'grund' IN ('Luftbild leer', 'kein Luftbild')" if p.get("nur_leer") else "")
                                + " ORDER BY f.flaeche_zaun_m2 DESC", [r]).fetchall()
             rows = rows[: int(p["max"])] if p.get("max") else rows
             job.total, job.done = len(rows), 0
