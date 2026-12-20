@@ -628,3 +628,11 @@ Brandenburg zuerst, Methode im Modell verankert: jede Quelle aus `sources.yml`);
   Die übernommenen Nachbarflächen erkennt der Editor jetzt auch bei konkaven Umrissen.
   Doppelt heißt jetzt: Überdeckung über 30 % der kleineren Fläche mit dem bisherigen **oder** dem neuen Umriss – wer über einen großen Teil einer
   Nachbarfläche zeichnet, führt sie zusammen (ihr Umriss geht ein); kleinere Überlappungen werden abgeschnitten.
+
+### Modulfläche aus Luftbildern eingeschaltet (Entscheidung Christoph, 20.12.2026)
+
+„Es ist ok, die Dünnschichtmodule rauszulassen und für ein späteres Training vorzumerken.“ `ground_ortho_use` ist an: Die Leistung kommt aus Modulfläche
+× Faktor (0,76, je Land gegen Register nachkalibriert) × Wirkungsgrad des Baujahrs, wo das Luftbild jünger ist als der Bau und das Modell mindestens 20 %
+der Fläche als Module erkennt (dunkle kristalline Module; Brandenburg ±15 % gegen MaStR). Darunter – helle, graue und Dünnschicht-Module – bleibt
+Zaunfläche × Dichte; diese Anlagen tragen `quellen.luftbild_modul.nachtrainieren`, die Liste für ein späteres Training liefert
+`ortho.training_candidates` (nur bestätigte oder bekannte Anlagen). Funde ohne brauchbares Luftbild: kalibrierte Dichte aus den gemessenen (`s2_kalibriert`).

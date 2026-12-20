@@ -75,6 +75,7 @@ def calibration(cfg: dict | None) -> dict | None:
         return json.load(f)
 
 
+ORTHO_MIN_SHARE = 0.2
 PLAUSIBLE_MWP_HA = (0.2, 2.0)      # outside: capacity to the review list, not into the sums (Christoph, 20.12.2026)
 
 
@@ -168,7 +169,10 @@ def apply(con, region: str, cfg: dict | None = None, log=print, session=None) ->
     n, cmp, odd = 0, [], 0
     for (fid, typ, bj, fs, zaun, mod, herk, has_mod, lat, lon, q, bq, v20, land, reg) in rows:
         lm = (q or {}).get("luftbild_modul") or {}
-        if not mod and lm.get("genutzt") and lm.get("modul_m2") and (cfg or {}).get("ground_ortho_use"):
+        # only where the segmentation reliably sees the modules (share ≥ 20 %: dark crystalline modules, ±15 % against the MaStR);
+        # light, grey and thin-film modules keep the fence method and are marked for a later training (ortho.py, 20.12.2026)
+        if (not mod and lm.get("genutzt") and lm.get("modul_m2") and (lm.get("anteil") or 0) >= ORTHO_MIN_SHARE
+                and (cfg or {}).get("ground_ortho_use", True)):
             # module area from the orthophoto windows (ortho.py) × factor against a register (per country, else the start value)
             fac = ((ocal or {}).get("modul_faktor") or {}).get(land) or c.get("ortho_modul_faktor", 1.0)
             mod = lm["modul_m2"] * fac

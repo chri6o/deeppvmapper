@@ -77,6 +77,7 @@ DEFAULTS = {
     "ground_local_max_cloud": 85,     # scene cloud cover filter, as in the Eurac process
     "ground_history_engine": "lokal", # Sentinel-2 history of the fences on the PC ('lokal') or via 'openeo'
     "ground_history_local_cell_km": 20,   # fences per read window (local history)
+    "ground_ortho_use": True,      # module area from orthophotos where the model sees modules (share ≥ 20 %), 20.12.2026
     "ground_history_local_per_month": 3,  # clearest scenes per month (local history)
     "ground_history_local_max_cloud": 60,
     "ground_openeo_parallel": 2,      # batch jobs at the same time (CDSE free tier: 2)

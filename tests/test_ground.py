@@ -2015,3 +2015,18 @@ def test_extend_apply_geometry_cross_region_duplicate_and_guard(con):
         extend.apply_geometry(con, "ff-pl-s2-x1", box(17.02, 52.02, 17.02 + 3 * k, 52.02 + k))
     assert con.execute("SELECT count(*) FROM ground_extend_label").fetchone()[0] == before
     assert con.execute("SELECT pruefstatus FROM freiflaeche WHERE id = 'ff-pl-osm-wn2'").fetchone()[0] == "kandidat"
+
+
+def test_capacity_uses_orthophoto_module_area_only_when_seen(con, monkeypatch):
+    from pvmapper.ground import ortho
+    monkeypatch.setattr(capacity, "pvgis_yield", lambda *a, **k: None)
+    lm = lambda share: {"luftbild_modul": {"genutzt": True, "anteil": share, "modul_m2": share * 100000,   # noqa: E731
+                                           **({"nachtrainieren": True} if share < 0.2 else {})}}
+    store.upsert(con, [_row("ff-pl-osm-wd", flaeche_zaun_m2=100000, quellen=lm(0.45)),
+                       _row("ff-pl-osm-wl", flaeche_zaun_m2=100000, geom_zaun=sq(17.1, 52.0, 316), quellen=lm(0.08))])
+    capacity.apply(con, "t", {}, log=lambda m: None)
+    m = dict(con.execute("SELECT id, methode FROM freiflaeche").fetchall())
+    assert m == {"ff-pl-osm-wd": "modulflaeche", "ff-pl-osm-wl": "zaunflaeche"}   # light/thin-film modules: fence method
+    assert [c["id"] for c in ortho.training_candidates(con, "t")] == ["ff-pl-osm-wl"]
+    capacity.apply(con, "t", {"ground_ortho_use": False}, log=lambda m: None)
+    assert con.execute("SELECT methode FROM freiflaeche WHERE id = 'ff-pl-osm-wd'").fetchone()[0] == "zaunflaeche"

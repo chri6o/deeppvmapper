@@ -279,6 +279,19 @@ def run_calibration(con, cfg: dict, log=print) -> dict:
     return cal
 
 
+def training_candidates(con, region: str | None = None) -> list[dict]:
+    """plants marked for a later training of the module segmentation: the photo shows the plant (confirmed or known plant,
+    photo month not before the build) but the model sees few modules – mostly light, grey and thin-film modules"""
+    w = ["(f.quellen->'luftbild_modul'->>'nachtrainieren')::boolean",
+         "(f.pruefstatus IN ('manuell_geprueft', 'gegenprobe_bestaetigt') OR f.herkunft <> 'suche')", "f.pruefstatus <> 'verworfen'"]
+    a: list = []
+    if region:
+        w.append("f.region = %s"); a.append(region)
+    return [{"id": r[0], "region": r[1], "anteil": r[2], "monat": r[3], "quelle": r[4]} for r in con.execute(
+        f"""SELECT f.id, f.region, (f.quellen->'luftbild_modul'->>'anteil')::float, f.quellen->'luftbild_modul'->>'monat',
+                   f.quellen->'luftbild_modul'->>'quelle' FROM freiflaeche f WHERE {' AND '.join(w)} ORDER BY f.flaeche_zaun_m2 DESC""", a).fetchall()]
+
+
 # -- job ----------------------------------------------------------------------------------------------------------------
 
 def run(job, cfg: dict):
@@ -347,6 +360,11 @@ def run(job, cfg: dict):
                                     why = "Luftbild vermutlich älter als der Bau"     # date unknown, built recently (Rückschau)
                             info = dict(m, genutzt=use, monat=month, quelle=src.id, modul_m2=round(share * (area or 0)) if use else None,
                                         grund=why)
+                            # photo shows the plant but the model sees few modules: light, grey or thin-film modules –
+                            # kept on the fence method and marked for a later training (Christoph, 20.12.2026)
+                            # (the training list takes only confirmed plants with a photo after the build: ortho.training_candidates)
+                            if m.get("fenster") and share < 0.2 and why != "Luftbild vermutlich älter als der Bau":
+                                info["nachtrainieren"] = True
                             # the module area goes into quellen only; capacity uses it once `ground_ortho_use` is on (after
                             # the check against MaStR/OSM capacities, 20.12.2026)
                             used += use
@@ -360,5 +378,7 @@ def run(job, cfg: dict):
             job.log(f"{r}: Modulfläche aus dem Luftbild für {used} von {len(rows)} Flächen übernommen")
     if "calib" in steps:
         run_calibration(con, cfg, job.log)
+        for r in regs:
+            job.log(f"{r}: {len(training_candidates(con, r))} Anlagen für späteres Training vorgemerkt (helle/graue/Dünnschicht-Module)")
         for r in regs:
             capacity.apply(con, r, cfg, job.log)
