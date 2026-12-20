@@ -145,8 +145,8 @@ function groundDockHtml(p) {
   const fine = q.feinpruefung;
   const blind = S.gBlind;
   return `<div class="gd-head"><div><b>${esc(q.osm_name || (G_TXT[p.herkunft] || p.herkunft) + " · " + fmt(p.flaeche_zaun_m2 / 1e4, 1) + " ha")}</b>` +
-      `<div class="muted">${esc(p.id)}</div></div><button class="gd-x" title="Schließen (Esc)">✕</button></div>` +
-    `<div class="gd-body">` +
+      ` <span class="muted">${esc(p.id)}</span></div><button class="gd-x" title="Schließen (Esc)">✕</button></div>` +
+    `<div class="gd-row"><div class="gd-info">` +
     `<div class="gtiles">` +
       gTile("⚡", "Leistung (DC)", blind ? "·" : kwp, blind ? "" : meth + (q.leistung_unplausibel != null ?
         ` <span class="gbadge warn">unplausibel: ${String(q.leistung_unplausibel).replace(".", ",")} MWp/ha – nicht in Summen</span>` : ""),
@@ -166,9 +166,16 @@ function groundDockHtml(p) {
       (fine && !blind ? gTile(G_EMP_ICON[fine.empfehlung] || "?", "Luftbild-Prüfung", esc(G_EMP_TXT[fine.empfehlung] || fine.empfehlung).replace("Empfehlung: ", ""),
         esc(`Luftbild ${fine.luftbild_monat || "?"}`)) : "") +
     `</div>` +
-    groundS2Html(p) + groundChipHtml(p) +
     (blind ? "" : `<details class="gd-more"><summary>Alle Angaben</summary>${groundPopup(p, true)}</details>`) +
-    `</div><div class="gd-foot">${groundReviewHtml(p)}</div>`;
+    `</div><div class="gd-img">${groundDockImages(p)}</div><div class="gd-foot">${groundReviewHtml(p)}</div></div>`;
+}
+// the images side by side at full panel height: Sentinel-2 now, Sentinel-2 three summers ago, the orthophoto cutout
+function groundDockImages(p) {
+  const id = encodeURIComponent(p.id), q = p.quellen || {};
+  const fig = (src, cap) => `<figure><img src="${src}" alt="${esc(cap)}" loading="lazy" onerror="this.parentNode.style.display='none'">` +
+    `<figcaption>${esc(cap)}</figcaption></figure>`;
+  return fig(`/api/ground/s2chip/${id}.jpg?when=neu`, "Sentinel-2 aktuell") + fig(`/api/ground/s2chip/${id}.jpg?when=alt`, "Sentinel-2 vor 3 Jahren") +
+    (q.luftbild_monat ? fig(`/api/ground/chip/${id}.jpg`, `Luftbild ${q.luftbild_monat}`) : "");
 }
 function openGroundDock(id, fit) {
   const l = groundLayer.getLayers().find((x) => x.feature.properties.id === id);
@@ -180,12 +187,17 @@ function openGroundDock(id, fit) {
   dock.innerHTML = groundDockHtml(p);
   dock.classList.remove("hidden");
   groundLayer.eachLayer((x) => x.setStyle?.({ weight: x === l ? 4 : 2 }));
-  if (fit) map.fitBounds(l.getBounds(), { maxZoom: 17, paddingTopLeft: [40, 40], paddingBottomRight: [dock.offsetWidth + 40, 40] });
+  if (fit) map.fitBounds(l.getBounds(), { maxZoom: 17, paddingTopLeft: [40, 40], paddingBottomRight: [40, dock.offsetHeight + 40] });
   dock.querySelector(".gd-x").onclick = closeGroundDock;
   dock.querySelectorAll(".g-review [data-act]").forEach((el) => {
     const act = el.dataset.act;
     el.onclick = () => groundReview(id, act, el.dataset.typ ? { typ: el.dataset.typ } : el.dataset.reason ? { reason: el.dataset.reason } : {});
   });
+}
+function togglePanel(force) {
+  const on = force ?? !document.body.classList.contains("panel-off");
+  document.body.classList.toggle("panel-off", on);
+  setTimeout(() => map.invalidateSize(), 220);
 }
 function closeGroundDock() {
   $("#g-dock").classList.add("hidden");
@@ -284,6 +296,7 @@ document.addEventListener("keydown", (e) => {
   if (currentTab() !== "ground" || ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
   if (e.key === "n" || e.key === "N") groundNext();
   if (e.key === "Escape" && S.gOpen) { closeGroundDock(); return; }
+  if (e.key === "[") { togglePanel(); return; }
   if (!S.gOpen) return;                                  // keys for the open area: 1–5 confirm with type, Enter confirm without type
   const typ = Object.keys(G_KEYS).find((k) => G_KEYS[k] === e.key);
   const reason = G_REASON_BTN.find((r) => r[3] === e.key.toUpperCase());
