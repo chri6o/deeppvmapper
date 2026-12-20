@@ -535,3 +535,26 @@ Kartenrand (`#g-dock`), die Fläche wird links davon eingepasst; oben Kacheln mi
 „sichtbar ab“, Anlagenart und Fläche, Erkennung, Konfidenz als Balken, Radarkontrast, Register, Luftbild-Prüfung), darunter die Sentinel-2-Bilder
 und der Luftbild-Ausschnitt in voller Breite, unten die Prüfknöpfe (Tasten wie bisher, Esc schließt), alle übrigen Angaben eingeklappt.
 In der blinden Stichprobe bleiben Modellwerte verborgen.
+
+### Leistung aus Luftbildern und Selbstkalibrierung (Entscheidungen Christoph, 20.12.2026)
+
+Anlass: die Leistungsschätzung ist oft deutlich zu hoch (Wielkopolskie +40 % gegen OSM-Angaben, Brandenburg +22 %).
+Entscheidungen: Modulfläche per DeepPVMapper-Segmentierung; grundsätzlich überall, wo es brauchbare Luftbilder gibt (Polen und
+Brandenburg zuerst, Methode im Modell verankert: jede Quelle aus `sources.yml`); Kalibrierung je Land und Baujahresgruppe
+(Region ab 30 Paaren); dazu OSM-Zäune als Maßstab, Plausibilitätsgrenze und Bauart aus dem Luftbild.
+
+- `pvmapper/ground/ortho.py`, Auftrag `ground_ortho` (GPU-Spur; Schritte `measure`, `calib`):
+  - Quelle: Polen GUGiK mit Aufnahmemonat (Zeitachse, Monat der Luftbild-Prüfung wird übernommen), sonst die beste Quelle des Katalogs am Ort
+    (Aufnahmemonat unbekannt).
+  - Je Anlage bis zu 6 Fenster à 60 m innerhalb der Fläche (zufällig, je Id fest) – nur diese kleinen Ausschnitte werden abgerufen, nie die ganze Anlage.
+  - Segmentierung mit dem Luftbild-PV-Modell (Detector) in Modellauflösung; Modulanteil = Modulpixel in der Fläche / Flächenpixel.
+  - Nur wenn das Luftbild jünger ist als der Bau („sichtbar ab“ + 1 Quartal, wo beides bekannt ist) und der Anteil ≥ 5 %:
+    `flaeche_module_m2` = Anteil × Fläche → Leistung über Modulfläche × Wirkungsgrad des Baujahrs (`modulflaeche`).
+  - Reihenrichtung (Strukturtensor der Modulmaske): Reihen Ost–West → fest Süd; Nord–Süd und dicht (≥ 50 %) → Ost-West; Nord–Süd und locker → Tracker.
+    Setzt den Typ nur, wo er noch „unbekannt“ ist.
+  - Ergebnis je Fläche in `quellen.luftbild_modul` (Anteil, Fenster, Monat, Quelle, genutzt/Grund).
+- Kalibrierung (`calib`): MWp je Hektar Sentinel-2-Fläche aus den Suchfunden mit Modulfläche, je Land × Baujahresgruppe (bis 2019, 2020–21,
+  2022–23, ab 2024; mindestens 8 Paare), je Region ab 30 Paaren; Spanne = Quartile → `<ground>/ortho_kalibrierung.json`. Funde ohne brauchbares
+  Luftbild: Methode `s2_kalibriert`. Ohne Gruppe: Zaundichte geteilt durch das Flächenverhältnis Sentinel-2 : OSM-Zaun des Landes (aus den
+  zusammengeführten Doppelten), sonst der bisherige Faktor.
+- Plausibilitätsgrenze: 0,2–2,0 MWp/ha; außerhalb `quellen.leistung_unplausibel`, gezählt, aber nicht in den MW-Summen; im Prüfdialog markiert.

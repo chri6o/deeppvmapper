@@ -1843,3 +1843,55 @@ def test_history_q_radar_features_and_series(tmp_path, monkeypatch):
     js = _j.loads(hl.group_series_s1(fc, "2020-01-01", "2020-07-01", {}, None, "quartal", 6))
     assert sorted(js) == ["2020-01-01T00:00:00Z", "2020-04-01T00:00:00Z"] and js["2020-01-01T00:00:00Z"][0] == [-12.0, -18.0]
     assert len(hl.pick_spread(items * 4, 2, "quartal")) == 4
+
+
+def test_ortho_rows_windows_photo_and_calibration():
+    from pvmapper.ground import ortho
+    ew = np.zeros((200, 200), bool)
+    for y in range(10, 190, 12):
+        ew[y:y + 6, 10:190] = True                                   # rows running east–west
+    assert ortho.row_direction(ew) < 10 and ortho.type_from(ortho.row_direction(ew), 0.4) == "fest_sued"
+    ns = ew.T.copy()
+    assert ortho.row_direction(ns) > 80
+    assert ortho.type_from(80, 0.6) == "fest_ost_west" and ortho.type_from(80, 0.35) == "tracker" and ortho.type_from(45, 0.5) is None
+    poly = sq(17.0, 52.0, 500)
+    w = ortho.windows(poly, "ff-pl-s2-x", 6, 60)
+    assert 1 <= len(w) <= 6 and all(poly.intersection(x).area / x.area > 0.98 for x in w)
+    assert w == ortho.windows(poly, "ff-pl-s2-x", 6, 60)               # seeded by the id
+    assert len(ortho.windows(sq(17.0, 52.0, 30), "s", 6, 60)) == 1     # small area: one window
+    assert ortho.photo_ok("2025-06", "2025-01", False) and not ortho.photo_ok("2025-03", "2025-01", False)
+    assert ortho.photo_ok(None, "2025-01", False) is None and ortho.photo_ok("2021-05", None, True)
+    rows = [{"land": "PL", "region": "pl-a", "year": 2023, "s2_ha": 10, "mwp": 10 + i % 3} for i in range(12)]
+    rows += [{"land": "PL", "region": "pl-a", "year": 2023, "s2_ha": 10, "mwp": 100}]              # broken pair out
+    cal = ortho.calibrate(rows, {"PL": [0.8, 0.85, 0.9, 0.8, 0.82]})
+    g = cal["dichte_mwp_je_s2_ha"]["PL"]["*"]["2022–23"]
+    assert g["n"] == 12 and g["median"] == pytest.approx(1.1) and "pl-a" not in cal["dichte_mwp_je_s2_ha"]["PL"]
+    assert ortho.lookup(cal, "PL", "pl-a", 2022) == tuple(g["spanne"]) and ortho.lookup(cal, "PL", "pl-a", 2025) is None
+    assert cal["s2_zu_zaun"]["PL"]["median"] == pytest.approx(0.82)
+    from pvmapper import typology
+    c, t = capacity.conf(), typology.settings({})
+    e = capacity.estimate({"typ": "unbekannt", "bau_quartal": "2023-04", "flaeche_zaun_m2": 100000, "herkunft": "suche",
+                           "land": "PL", "region": "pl-b"}, c, t, None, cal)
+    assert e["methode"] == "s2_kalibriert" and e["kwp_min"] == pytest.approx(g["spanne"][0] * 10 * 1000)
+    e2 = capacity.estimate({"typ": "unbekannt", "bau_quartal": "2025-04", "flaeche_zaun_m2": 100000, "herkunft": "suche",
+                            "land": "PL", "region": "pl-b"}, c, t, None, cal)
+    assert e2["methode"] == "s2_polygon" and e2["kwp_min"] == pytest.approx(1.3 / 0.82 * 10 * 1000, abs=0.1)   # fence density over the area ratio
+
+
+def test_ortho_measure_with_fake_detector():
+    from types import SimpleNamespace
+    from pvmapper.ground import ortho
+
+    class Src:
+        crs, id = "EPSG:3035", "TEST"
+        def fetch(self, win):
+            img = np.full((win.height, win.width, 3), 90, np.uint8)
+            img[: win.height // 2] = 30                                # upper half: "modules"
+            return img
+
+    class Det:
+        def run(self, items):
+            return {k: SimpleNamespace(mask=(img[..., 0] < 50).astype(np.uint8)) for k, img in items}
+    poly = sq(17.0, 52.0, 400)
+    m = ortho.measure(Det(), Src(), poly, ortho.windows(poly, "f", 4, 60), 0.5)
+    assert m["fenster"] >= 1 and m["anteil"] == pytest.approx(0.5, abs=0.05)

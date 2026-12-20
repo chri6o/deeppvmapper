@@ -148,7 +148,13 @@ function groundDockHtml(p) {
       `<div class="muted">${esc(p.id)}</div></div><button class="gd-x" title="Schließen (Esc)">✕</button></div>` +
     `<div class="gd-body">` +
     `<div class="gtiles">` +
-      gTile("⚡", "Leistung (DC)", blind ? "·" : kwp, blind ? "" : meth) +
+      gTile("⚡", "Leistung (DC)", blind ? "·" : kwp, blind ? "" : meth + (q.leistung_unplausibel != null ?
+        ` <span class="gbadge warn">unplausibel: ${String(q.leistung_unplausibel).replace(".", ",")} MWp/ha – nicht in Summen</span>` : ""),
+        !blind && q.leistung_unplausibel != null ? "bad" : "") +
+      (q.luftbild_modul && !blind ? gTile("▦", "Module im Luftbild", q.luftbild_modul.anteil != null ? `${Math.round(q.luftbild_modul.anteil * 100)} % der Fläche` : "–",
+        esc([q.luftbild_modul.monat ? "Luftbild " + q.luftbild_modul.monat : "", q.luftbild_modul.genutzt ? "für die Leistung genutzt" : q.luftbild_modul.grund || "",
+             q.luftbild_modul.typ ? "Reihen → " + (G_TYPES[q.luftbild_modul.typ] || q.luftbild_modul.typ) : ""].filter(Boolean).join(" · ")),
+        q.luftbild_modul.genutzt ? "ok" : "") : "") +
       gTile("📅", "Inbetriebnahme", blind ? "·" : built, blind ? "" : builtSub) +
       gTile("🧩", "Anlagenart", esc(G_TYPES[p.typ] || p.typ || "unbekannt"), `${fmt(p.flaeche_zaun_m2 / 1e4, 1)} ha`) +
       gTile(G_ORIGIN_ICON[p.herkunft] || "•", "Erkannt durch", esc(G_TXT[p.herkunft] || p.herkunft),
@@ -186,7 +192,7 @@ function closeGroundDock() {
   S.gOpen = null;
   groundLayer.eachLayer((x) => x.setStyle?.({ weight: 2 }));
 }
-const G_METHOD = { modulflaeche: "Modulfläche × Wirkungsgrad nach Baujahr", zaunflaeche: "Zaunfläche × Leistungsdichte nach Typ und Baujahr",
+const G_METHOD = { s2_kalibriert: "Sentinel-2-Fläche × Dichte aus Luftbild-Anlagen (kalibriert)", modulflaeche: "Modulfläche × Wirkungsgrad nach Baujahr", zaunflaeche: "Zaunfläche × Leistungsdichte nach Typ und Baujahr",
   zaunflaeche_kalibriert: "Zaunfläche × Leistungsdichte (mit MaStR kalibriert)", s2_polygon: "Sentinel-2-Fläche × Leistungsdichte (grob)" };
 const G_TYPES = { fest_sued: "fest, Süd", fest_ost_west: "fest, Ost-West", tracker: "Tracker", agri_vertikal: "Agri-PV vertikal", floating: "Floating", unbekannt: "unbekannt" };
 const G_REASONS = { keine_pv: "keine PV", acker: "Acker", wiese: "Wiese", brache: "Brachland", see: "See / Gewässer", gewaechshaus: "Gewächshaus/Folie", baustelle: "Baustelle ohne Module", dach: "Dachanlage", doppelt: "doppelt erfasst", sonstiges: "sonstiges" };

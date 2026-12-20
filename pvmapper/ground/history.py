@@ -258,13 +258,16 @@ def zubau(con, region: str | None = None, cc: str | None = None, group: str = "n
     # 2026), else Sentinel-2 monthly, radar (Sentinel-1), OSM start_date, and only then the month the search first saw it
     rows = con.execute(f"""
       SELECT coalesce(h.bau_monat, r.bau_monat, {osm_link.START_MONTH_SQL}, f.first_seen), coalesce(h.vor, r.vor), f.baujahr_schaetzung,
-             f.typ, f.kwp_min, f.kwp_max, f.ac_kw_min, f.ac_kw_max, coalesce(q.inbetrieb_quartal, q.bau_quartal), q.vor_2020
+             f.typ, f.kwp_min, f.kwp_max, f.ac_kw_min, f.ac_kw_max, coalesce(q.inbetrieb_quartal, q.bau_quartal), q.vor_2020,
+             f.quellen ? 'leistung_unplausibel'
       FROM freiflaeche f LEFT JOIN ground_history h ON h.fid = f.id LEFT JOIN ground_history_s1 r ON r.fid = f.id
            LEFT JOIN ground_history_q q ON q.fid = f.id
       WHERE {' AND '.join(w)}""", a).fetchall()
     series: dict[tuple, dict] = {}
     rest = {"vor_2015": 0, "vor_2020": 0, "nur_jahr": 0, "ohne_datum": 0}
-    for when, vor, bj, typ, k0, k1, a0, a1, bq, v20 in rows:
+    for when, vor, bj, typ, k0, k1, a0, a1, bq, v20, odd in rows:
+        if odd:                                         # implausible capacity: counted, not summed (to the review list)
+            k0 = k1 = a0 = a1 = 0
         if bq:
             when = dt.date(int(bq[:4]), int(bq[5:7]), 1)
         elif v20:
