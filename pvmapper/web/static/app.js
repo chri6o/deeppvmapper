@@ -260,7 +260,7 @@ async function groundGeo(id, act) {
     let r;
     try { r = await api(`/api/ground/${encodeURIComponent(id)}/geometry`, { json: { geometry, quelle, vorschlag: prop } }); }
     catch (e) { toast("Fehler: " + e.message); return; }
-    toast(`Umriss gespeichert: ${fmt(r.kept_m2 / 1e4, 1)} ha` + (r.phase_id ? ` + Bauabschnitt ${fmt(r.phase_m2 / 1e4, 1)} ha` : "") +
+    toast(`Umriss gespeichert: ${fmt(r.kept_m2 / 1e4, 1)} ha` + (r.added_m2 >= 500 ? ` (davon ${fmt(r.added_m2 / 1e4, 2)} ha neu)` : "") +
       (r.cut_m2 > 0 ? ` (${fmt(r.cut_m2 / 1e4, 1)} ha an anderen Flächen abgeschnitten)` : ""));
     groundGeoClear();
     await loadGround(false, true);
@@ -1960,7 +1960,7 @@ async function saveGround() {
   const adopt = (M.ground.adoptRings || []).filter(([, q]) => pvPolys().some((p) => inside(mid(q), p))).map(([id]) => id);
   try { r = await api(`/api/ground/${encodeURIComponent(fid)}/editor`, { json: { name: M.ground.name, polygons: pvPolys(), adopt: [...new Set(adopt)] } }); }
   catch (e) { info2(`<span style="color:#ff8a8a">${esc(e.message)}</span>`); return; }
-  toast(`Umriss gespeichert: ${fmt(r.kept_m2 / 1e4, 1)} ha` + (r.phase_id ? ` + Bauabschnitt ${fmt(r.phase_m2 / 1e4, 1)} ha` : "") +
+  toast(`Umriss gespeichert: ${fmt(r.kept_m2 / 1e4, 1)} ha` + (r.added_m2 >= 500 ? ` (davon ${fmt(r.added_m2 / 1e4, 2)} ha neu – war er später gebaut, wird er bei der nächsten Rückschau eigener Bauabschnitt)` : "") +
     (r.merged ? ` · ${r.merged} Nachbarfläche${r.merged > 1 ? "n" : ""} zusammengeführt` : "") +
     (r.cut_m2 > 0 ? ` (${fmt(r.cut_m2 / 1e4, 1)} ha an Nachbarflächen abgeschnitten)` : ""));
   closeGroundEditor(false);

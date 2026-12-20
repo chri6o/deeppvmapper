@@ -156,11 +156,65 @@ def labels(con, region: str) -> dict:
     return out
 
 
+PART = "#t"          # pseudo id of a part added in the outline editor: "<fid>#t<k>" (dated on its own, split_parts)
+
+
 def fences(con, region: str) -> list:
+    """the areas of a region, plus the open parts added in the outline editor (quellen.teile) as their own fences"""
     from shapely import wkb
-    return [(r[0], wkb.loads(bytes(r[1]))) for r in con.execute(
-        "SELECT id, ST_AsBinary(geom_zaun) FROM freiflaeche WHERE region = %s AND pruefstatus <> 'verworfen' ORDER BY id",
-        [region]).fetchall()]
+    from shapely.geometry import shape
+    out = []
+    for fid, gb, teile in con.execute(
+            "SELECT id, ST_AsBinary(geom_zaun), quellen->'teile' FROM freiflaeche WHERE region = %s AND pruefstatus <> 'verworfen' ORDER BY id",
+            [region]).fetchall():
+        out.append((fid, wkb.loads(bytes(gb))))
+        for k, t in enumerate(teile or []):
+            if t.get("status") == "offen":
+                out.append((f"{fid}{PART}{k}", shape(t["geojson"])))
+    return out
+
+
+def split_parts(con, dated: dict, log=print) -> int:
+    """an added part dated at least two quarters after its area → own construction phase `<fid>-a<n>` (cut out of the area);
+    otherwise it stays part of the area (built at the same time). dated: {id: ((quarter, before_2020), …)}"""
+    from shapely import wkb
+    from shapely.geometry import MultiPolygon, shape
+    from . import store
+    n = 0
+    for pid, ((q, _b), *_rest) in dated.items():
+        if PART not in pid:
+            continue
+        fid, k = pid.split(PART)
+        k = int(k)
+        row = con.execute("""SELECT ST_AsBinary(geom_zaun), quellen->'teile', land, region, herkunft, pruefstatus, typ, first_seen
+                             FROM freiflaeche WHERE id = %s""", [fid]).fetchone()
+        if not row or not row[1] or k >= len(row[1]) or row[1][k].get("status") != "offen":
+            continue
+        parent = dated.get(fid)
+        pq, pv20 = (parent[0] if parent else (None, False))
+        later = bool(q) and ((pv20 and q >= REPORT_FROM) or (pq is not None and q >= qshift(pq, 2)))
+        status = "gleichzeitig"
+        if later:
+            part = shape(row[1][k]["geojson"]).buffer(0)
+            area = wkb.loads(bytes(row[0]))
+            rest = area.difference(part).buffer(0)
+            if not rest.is_empty:
+                m = con.execute("SELECT count(*) FROM freiflaeche WHERE id LIKE %s", [fid + "-a%"]).fetchone()[0] + 1
+                ph = f"{fid}-a{m}"
+                mp = lambda g: g if g.geom_type == "MultiPolygon" else MultiPolygon([p for p in getattr(g, "geoms", [g]) if p.geom_type == "Polygon"])  # noqa: E731
+                store.upsert(con, [{"id": ph, "land": row[2], "region": row[3], "herkunft": row[4], "geom_zaun": mp(part.intersection(area)),
+                                    "pruefstatus": row[5], "typ": row[6], "first_seen": row[7], "quellen": {"bauabschnitt_von": fid}}])
+                con.execute("""UPDATE freiflaeche SET flaeche_zaun_m2 = ST_Area(geom_zaun::geography) WHERE id = %s""", [ph])
+                con.execute("""UPDATE freiflaeche SET geom_zaun = ST_GeomFromWKB(%s, 4326), flaeche_zaun_m2 = ST_Area(ST_GeomFromWKB(%s, 4326)::geography)
+                               WHERE id = %s""", [mp(rest).wkb, mp(rest).wkb, fid])
+                con.execute("""INSERT INTO ground_history_q (fid, bau_quartal, vor_2020, modell, updated) VALUES (%s, %s, false, 'history_q', now())
+                               ON CONFLICT (fid) DO UPDATE SET bau_quartal = EXCLUDED.bau_quartal, updated = now()""", [ph, q])
+                status, n = f"bauabschnitt:{ph}", n + 1
+        con.execute("UPDATE freiflaeche SET quellen = jsonb_set(quellen, %s, %s::jsonb) WHERE id = %s",
+                    [["teile", str(k), "status"], json.dumps(status), fid])
+    if n:
+        log(f"{n} im Editor hinzugefügte Teile später gebaut → eigene Bauabschnitte")
+    return n
 
 
 def load_series(d: str, groups: list) -> dict:
@@ -358,6 +412,8 @@ def run(job, cfg: dict):
             series = load_series(cache[r][2], cache[r][1])
             dated = date_all(m["clf"], series, m["quartale"])
             for fid, ((q, before), pr, prov) in dated.items():
+                if PART in fid:
+                    continue
                 vv = feats(series[fid], m["quartale"])[:, S1 + 1]
                 vv = float(vv[np.isfinite(vv)][-1]) if np.isfinite(vv).any() else None
                 con.execute("""INSERT INTO ground_history_q (fid, bau_quartal, inbetrieb_quartal, vor_2020, vorlaeufig, vv_kontrast_db,
@@ -373,5 +429,6 @@ def run(job, cfg: dict):
             n_prov = sum(1 for v in dated.values() if v[2])
             job.log(f"{r}: {n} Anlagen mit Bauquartal, {sum(1 for v in dated.values() if v[0][1])} vor 2020, "
                     f"{sum(1 for v in dated.values() if not v[0][0] and not v[0][1])} ohne Datum, {n_prov} vorläufig (jüngstes Quartal)")
+            split_parts(con, dated, job.log)
             from . import capacity                  # the build year feeds the density: capacity again
             capacity.apply(con, r, cfg, job.log)

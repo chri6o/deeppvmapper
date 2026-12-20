@@ -617,3 +617,7 @@ Brandenburg zuerst, Methode im Modell verankert: jede Quelle aus `sources.yml`);
   trägt sie den neuen Umriss); ein Umriss an anderer Stelle verschiebt die Fläche statt eines Fehlers; nur ein Umriss ganz in Nachbarflächen wird abgelehnt.
 - Nachtrag: Doppelte der bearbeiteten Fläche werden in **diese** Fläche zusammengeführt (vorher gewann regionsweit die andere Zeile, die bearbeitete
   verschwand als „doppelt“ aus der Liste); ihr besserer Prüfstatus geht über. Verlässt die Fläche dadurch die aktuelle Auswahl, sagt das die Meldung.
+- Korrektur (Christoph: „Umriss wird nicht übernommen“): Der neue Umriss wird jetzt immer ganz zur Fläche. Vorher wurde ein hinzugefügter Teil
+  unter 0,2 ha verworfen und ein größerer sofort als Bauabschnitt abgetrennt – im Prüfdialog blieb der alte Umriss. Der hinzugefügte Teil steht in
+  `quellen.teile`; die Rückschau datiert ihn als eigene Fläche (`<id>#t<k>`) und trennt ihn erst ab (`history_q.split_parts`), wenn er mindestens
+  zwei Quartale nach der Fläche gebaut wurde – so wie entschieden („ist er laut Rückschau später gebaut“).

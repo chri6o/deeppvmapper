@@ -1920,15 +1920,26 @@ def test_extend_apply_geometry_cuts_and_phases(con, tmp_path):
                        _row("ff-de-osm-wn", land="DE", region="bb", herkunft="bestand_osm", geom_zaun=box(13.005, 52.3, 13.008, 52.302))])
     new = box(12.999, 52.3, 13.006, 52.302)                          # grows west and east, into the neighbour
     r = extend.apply_geometry(con, "ff-de-s2-e1", new, None, "hand")
-    assert r["phase_id"] == "ff-de-s2-e1-a1" and r["cut_m2"] > 0
-    rows = dict(con.execute("SELECT id, flaeche_zaun_m2 FROM freiflaeche").fetchall())
-    assert rows["ff-de-osm-wn"] and rows["ff-de-s2-e1-a1"] > 0
+    assert r["added_m2"] > 0 and r["cut_m2"] > 0 and r["phase_id"] is None
     ov = con.execute("""SELECT count(*) FROM freiflaeche a JOIN freiflaeche b ON a.id < b.id
                         AND ST_Area(ST_Intersection(a.geom_zaun, b.geom_zaun)::geography) > 1""").fetchone()[0]
     assert ov == 0                                                    # nothing counted twice
-    q = con.execute("SELECT quellen FROM freiflaeche WHERE id = 'ff-de-s2-e1-a1'").fetchone()[0]
-    assert q["bauabschnitt_von"] == "ff-de-s2-e1"
+    q = con.execute("SELECT quellen FROM freiflaeche WHERE id = 'ff-de-s2-e1'").fetchone()[0]
+    assert q["teile"][0]["status"] == "offen" and q["teile"][0]["m2"] == r["added_m2"]
     assert con.execute("SELECT count(*) FROM ground_extend_label").fetchone()[0] == 1
+    # the retrospective dates the part: built 3 quarters later → own construction phase cut out of the area
+    from pvmapper.ground import history_q as hq
+    hq.schema(con)
+    fs = dict(hq.fences(con, "bb"))
+    assert "ff-de-s2-e1#t0" in fs
+    n = hq.split_parts(con, {"ff-de-s2-e1": (("2023-01", False),), "ff-de-s2-e1#t0": (("2023-10", False),)}, print)
+    assert n == 1
+    ph = con.execute("SELECT id, quellen->>'bauabschnitt_von' FROM freiflaeche WHERE id LIKE 'ff-de-s2-e1-a%'").fetchone()
+    assert ph == ("ff-de-s2-e1-a1", "ff-de-s2-e1")
+    assert con.execute("SELECT quellen->'teile'->0->>'status' FROM freiflaeche WHERE id = 'ff-de-s2-e1'").fetchone()[0] == "bauabschnitt:ff-de-s2-e1-a1"
+    ov = con.execute("""SELECT count(*) FROM freiflaeche a JOIN freiflaeche b ON a.id < b.id
+                        AND ST_Area(ST_Intersection(a.geom_zaun, b.geom_zaun)::geography) > 1""").fetchone()[0]
+    assert ov == 0
     with pytest.raises(ValueError):                                   # wholly inside the neighbour: nothing left
         extend.apply_geometry(con, "ff-de-s2-e1", box(13.0055, 52.3005, 13.0075, 52.3015))
     r = extend.apply_geometry(con, "ff-de-s2-e1", box(14.0, 52.0, 14.001, 52.001))

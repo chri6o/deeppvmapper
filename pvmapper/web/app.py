@@ -738,7 +738,7 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
             try:
                 prop = body.get("vorschlag")
                 return gext.apply_geometry(con, fid, shape(body["geometry"]), shape(prop) if prop else None,
-                                           "vorschlag" if body.get("quelle") == "vorschlag" else "hand")
+                                           "vorschlag" if body.get("quelle") == "vorschlag" else "hand", body.get("adopt") or [])
             except KeyError:
                 raise HTTPException(404, "Fläche nicht gefunden")
             except (ValueError, TypeError) as e:

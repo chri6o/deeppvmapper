@@ -14,13 +14,14 @@ Per area (job kind 'ground_extend', CPU lane):
 3. `train`: labels from saved geometries (`ground_extend_label`): pixels inside the final area 1, outside within `max_m` 0;
    histogram gradient boosting, threshold for the best F1 on a held-out fifth of the areas.
 
-Saving a geometry (`apply_geometry`) never counts anything twice: the new outline is cut at all other areas; the part
-kept from the old outline stays the area, the added part becomes its own construction phase (`<fid>-a<n>`, quellen.bauabschnitt_von)
-with its own build quarter (retrospective) and capacity.
+Saving a geometry (`apply_geometry`) never counts anything twice: the new outline is cut at all other areas and becomes the area's
+outline; the added part is noted in quellen.teile, and the quarterly retrospective splits it off as its own construction phase
+(`<fid>-a<n>`, quellen.bauabschnitt_von, own build quarter and capacity) only if it was built later (history_q.split_parts).
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 
@@ -30,6 +31,7 @@ FEATURES = ["eurac", "earthpv", "eigen", "ndvi", "blau", "swir", "abstand_m"]
 MAX_M = 300
 MIN_SIDE_M = 2400
 MIN_PHASE_M2 = 2000
+MIN_PART_M2 = 500
 
 
 def schema(con):
@@ -186,8 +188,7 @@ def apply_geometry(con, fid: str, geom, proposal=None, source: str = "hand", ado
     Duplicates of the area are merged into it first (20.12.2026: an unmerged review row of the chain lay exactly on the find, the
     cut at "other areas" removed everything – "the new area no longer covers the old one"); `adopt`: neighbours taken in."""
     from shapely import wkb
-    from shapely.geometry import MultiPolygon
-    from . import store
+    from shapely.geometry import MultiPolygon, mapping
     schema(con)
     reg = con.execute("SELECT region FROM freiflaeche WHERE id = %s", [fid]).fetchone()
     if reg is None:
@@ -225,19 +226,18 @@ def apply_geometry(con, fid: str, geom, proposal=None, source: str = "hand", ado
     con.execute("""INSERT INTO ground_extend_label (fid, geom_alt, geom_vorschlag, geom_neu, quelle)
                    VALUES (%s, ST_GeomFromWKB(%s, 4326), ST_GeomFromWKB(%s, 4326), ST_GeomFromWKB(%s, 4326), %s)""",
                 [fid, mp(old).wkb, mp(proposal).wkb if proposal is not None else None, mp(new).wkb, source])
-    con.execute("""UPDATE freiflaeche SET geom_zaun = ST_GeomFromWKB(%s, 4326), flaeche_zaun_m2 = ST_Area(ST_GeomFromWKB(%s, 4326)::geography),
-                     quellen = quellen - 'erweiterung', updated_at = now() WHERE id = %s""", [mp(keep).wkb, mp(keep).wkb, fid])
-    out = {"id": fid, "kept_m2": round(_area(keep)), "cut_m2": round(cut), "phase_id": None, "phase_m2": 0, "merged": merged,
-           "pruefstatus": con.execute("SELECT pruefstatus FROM freiflaeche WHERE id = %s", [fid]).fetchone()[0]}
+    full = keep.union(add).buffer(0) if not add.is_empty else keep
     a = _area(add) if not add.is_empty else 0
-    if a >= MIN_PHASE_M2:
-        n = con.execute("SELECT count(*) FROM freiflaeche WHERE id LIKE %s", [fid + "-a%"]).fetchone()[0] + 1
-        pid = f"{fid}-a{n}"
-        store.upsert(con, [{"id": pid, "land": row[1], "region": row[2], "herkunft": row[3], "geom_zaun": mp(add),
-                            "flaeche_zaun_m2": a, "pruefstatus": row[4], "typ": row[5], "first_seen": row[6],
-                            "quellen": {"bauabschnitt_von": fid, "erweitert": source}}])
-        out.update(phase_id=pid, phase_m2=round(a))
-    return out
+    con.execute("""UPDATE freiflaeche SET geom_zaun = ST_GeomFromWKB(%s, 4326), flaeche_zaun_m2 = ST_Area(ST_GeomFromWKB(%s, 4326)::geography),
+                     quellen = quellen - 'erweiterung', updated_at = now() WHERE id = %s""", [mp(full).wkb, mp(full).wkb, fid])
+    if a >= MIN_PART_M2:
+        # the added part stays in the area; the retrospective dates it on its own and splits it off as a construction phase
+        # only if it was built later (decision Christoph 20.12.2026; history_q.split_parts)
+        part = {"geojson": mapping(mp(add)), "m2": round(a), "zeit": dt.datetime.now().isoformat(timespec="seconds"), "status": "offen"}
+        con.execute("""UPDATE freiflaeche SET quellen = jsonb_set(quellen, '{teile}', coalesce(quellen->'teile', '[]'::jsonb) || %s::jsonb)
+                       WHERE id = %s""", [json.dumps([part]), fid])
+    return {"id": fid, "kept_m2": round(_area(full)), "added_m2": round(a), "cut_m2": round(cut), "phase_id": None, "phase_m2": 0,
+            "merged": merged, "pruefstatus": con.execute("SELECT pruefstatus FROM freiflaeche WHERE id = %s", [fid]).fetchone()[0]}
 
 
 def _area(g) -> float:
