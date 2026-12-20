@@ -621,3 +621,8 @@ Brandenburg zuerst, Methode im Modell verankert: jede Quelle aus `sources.yml`);
   unter 0,2 ha verworfen und ein größerer sofort als Bauabschnitt abgetrennt – im Prüfdialog blieb der alte Umriss. Der hinzugefügte Teil steht in
   `quellen.teile`; die Rückschau datiert ihn als eigene Fläche (`<id>#t<k>`) und trennt ihn erst ab (`history_q.split_parts`), wenn er mindestens
   zwei Quartale nach der Fläche gebaut wurde – so wie entschieden („ist er laut Rückschau später gebaut“).
+- Korrektur (Christoph: „Übernahme von Nachbarflächen unvollständig“): Eine Fläche wurde beim Speichern auf 0 ha geleert. Ursache: Der Fund lag ganz in
+  einem OSM-Zaun der Nachbar-Woiwodschaft (Kujawsko-Pomorskie); Doppelte wurden nur in derselben Region erkannt, das Abschneiden an Nachbarflächen
+  nahm alles weg. Jetzt: Doppelte über Regionsgrenzen hinweg, ihr Umriss geht in den neuen ein; bleibt nach dem Abschneiden weniger als die Hälfte
+  des gezeichneten Umrisses, wird nicht gespeichert (Hinweis: Nachbarfläche per Doppelklick übernehmen); Speichern ist eine Transaktion – alles oder nichts.
+  Die übernommenen Nachbarflächen erkennt der Editor jetzt auch bei konkaven Umrissen.

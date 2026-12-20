@@ -1996,3 +1996,19 @@ def test_extend_apply_geometry_merges_duplicates_and_adopts(con):
     assert r2["merged"] == 1                                          # (the first save's phase west/east is cut, not doubled)
     st = dict(con.execute("SELECT id, pruefstatus || coalesce(':' || verwurf_grund, '') FROM freiflaeche").fetchall())
     assert st["ff-de-osm-wx"] == "verworfen:doppelt:ff-de-s2-d1" and st["ff-de-kette-d1"] == "verworfen:doppelt:ff-de-s2-d1"
+
+
+def test_extend_apply_geometry_cross_region_duplicate_and_guard(con):
+    from pvmapper.ground import extend
+    from shapely.geometry import box
+    store.upsert(con, [_row("ff-pl-s2-x1", land="PL", region="pl-a", herkunft="suche", geom_zaun=box(17.001, 52.001, 17.002, 52.002)),
+                       _row("ff-pl-osm-wbig", land="PL", region="pl-b", herkunft="bestand_osm", geom_zaun=box(17.0, 52.0, 17.004, 52.003)),
+                       _row("ff-pl-osm-wn2", land="PL", region="pl-a", herkunft="bestand_osm", geom_zaun=box(17.005, 52.0, 17.009, 52.003))])
+    r = extend.apply_geometry(con, "ff-pl-s2-x1", box(17.001, 52.001, 17.0025, 52.002))
+    area = con.execute("SELECT flaeche_zaun_m2 FROM freiflaeche WHERE id = 'ff-pl-s2-x1'").fetchone()[0]
+    assert r["merged"] == 1 and area > 50000                         # the other region's fence went in, nothing emptied
+    before = con.execute("SELECT count(*) FROM ground_extend_label").fetchone()[0]
+    with pytest.raises(ValueError):                                   # mostly inside a neighbour: refused, nothing changed
+        extend.apply_geometry(con, "ff-pl-s2-x1", box(17.0045, 52.0, 17.0085, 52.003))
+    assert con.execute("SELECT count(*) FROM ground_extend_label").fetchone()[0] == before
+    assert con.execute("SELECT pruefstatus FROM freiflaeche WHERE id = 'ff-pl-osm-wn2'").fetchone()[0] == "kandidat"

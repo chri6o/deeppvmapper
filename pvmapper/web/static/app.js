@@ -1956,8 +1956,10 @@ async function saveGround() {
   const fid = M.ground.fid;
   let r;
   // only neighbours whose outline is still part of the drawing (an undo may have taken it back out)
-  const mid = (q) => q.reduce((a, [x, y]) => [a[0] + x / q.length, a[1] + y / q.length], [0, 0]);
-  const adopt = (M.ground.adoptRings || []).filter(([, q]) => pvPolys().some((p) => inside(mid(q), p))).map(([id]) => id);
+  // still adopted: a corner of the neighbour's ring is a corner of, or lies inside, one of the drawn areas (concave rings too)
+  const near = (a, b) => Math.abs(a[0] - b[0]) < 1 && Math.abs(a[1] - b[1]) < 1;
+  const kept = (q) => q.some((v) => pvPolys().some((p) => p.some((w) => near(v, w)) || inside(v, p)));
+  const adopt = (M.ground.adoptRings || []).filter(([, q]) => kept(q)).map(([id]) => id);
   try { r = await api(`/api/ground/${encodeURIComponent(fid)}/editor`, { json: { name: M.ground.name, polygons: pvPolys(), adopt: [...new Set(adopt)] } }); }
   catch (e) { info2(`<span style="color:#ff8a8a">${esc(e.message)}</span>`); return; }
   toast(`Umriss gespeichert: ${fmt(r.kept_m2 / 1e4, 1)} ha` + (r.added_m2 >= 500 ? ` (davon ${fmt(r.added_m2 / 1e4, 2)} ha neu – war er später gebaut, wird er bei der nächsten Rückschau eigener Bauabschnitt)` : "") +

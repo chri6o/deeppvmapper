@@ -184,6 +184,12 @@ def store_rank() -> str:
 
 
 def apply_geometry(con, fid: str, geom, proposal=None, source: str = "hand", adopt: list | None = None) -> dict:
+    """all or nothing: a refused outline leaves merges and labels untouched"""
+    with con.transaction():
+        return _apply_geometry(con, fid, geom, proposal, source, adopt)
+
+
+def _apply_geometry(con, fid: str, geom, proposal=None, source: str = "hand", adopt: list | None = None) -> dict:
     """new outline of area `fid` (WGS84 shapely). Returns {id, kept_m2, phase_id, phase_m2, cut_m2, merged}.
     Duplicates of the area are merged into it first (20.12.2026: an unmerged review row of the chain lay exactly on the find, the
     cut at "other areas" removed everything – "the new area no longer covers the old one"); `adopt`: neighbours taken in."""
@@ -196,11 +202,17 @@ def apply_geometry(con, fid: str, geom, proposal=None, source: str = "hand", ado
     # duplicates of the edited area go into it – the reviewer works on this area, it stays (20.12.2026: the region-wide merge
     # kept the chain's review row instead, the edited find vanished from the list as "doppelt")
     dups = [r[0] for r in con.execute("""
-        SELECT b.id FROM freiflaeche a JOIN freiflaeche b ON b.id <> a.id AND b.region = a.region AND b.geom_zaun && a.geom_zaun
+        SELECT b.id FROM freiflaeche a JOIN freiflaeche b ON b.id <> a.id AND b.geom_zaun && a.geom_zaun
           AND b.pruefstatus <> 'verworfen' AND ST_Intersects(a.geom_zaun, b.geom_zaun)
           AND ST_Area(ST_Intersection(a.geom_zaun, b.geom_zaun)::geography)
               > 0.3 * LEAST(ST_Area(a.geom_zaun::geography), ST_Area(b.geom_zaun::geography))
         WHERE a.id = %s""", [fid]).fetchall()]
+    # (any region: the inventories of neighbouring voivodeships overlap at the border – 20.12.2026 an OSM fence of
+    # Kujawsko-Pomorskie lay over a find in Wielkopolskie, was not merged and the cut emptied the find)
+    # a duplicate is the same plant: its outline goes into the new one, nothing of it is lost
+    if dups:
+        dg = con.execute("SELECT ST_AsBinary(ST_Union(geom_zaun)) FROM freiflaeche WHERE id = ANY(%s)", [dups]).fetchone()[0]
+        geom = geom.union(wkb.loads(bytes(dg))).buffer(0)
     merged = adopt_areas(con, fid, dups + list(adopt or []))
     row = con.execute("""SELECT ST_AsBinary(geom_zaun), land, region, herkunft, pruefstatus, typ, first_seen
                          FROM freiflaeche WHERE id = %s""", [fid]).fetchone()
@@ -218,8 +230,10 @@ def apply_geometry(con, fid: str, geom, proposal=None, source: str = "hand", ado
         new = new.difference(o)
     keep = old.intersection(new).buffer(0)
     add = new.difference(old).buffer(0)
-    if new.is_empty:
-        raise ValueError("Der neue Umriss liegt vollständig in Nachbarflächen. Nachbarfläche per Doppelklick übernehmen oder Umriss ändern.")
+    if new.is_empty or _area(new) < 0.5 * max(_area(geom), 1):
+        # never let the cut at neighbours swallow the outline: that is a neighbour to take over, not to cut
+        raise ValueError("Der neue Umriss liegt zum größten Teil in Nachbarflächen. Nachbarfläche im Editor per Doppelklick übernehmen "
+                         "oder den Umriss ändern – nichts gespeichert.")
     if keep.is_empty:                                           # drawn somewhere else: the outline moves, no construction phase
         keep, add = new, new.difference(new)
     mp = lambda g: g if g.geom_type == "MultiPolygon" else MultiPolygon([p for p in getattr(g, "geoms", [g]) if p.geom_type == "Polygon"])  # noqa: E731
