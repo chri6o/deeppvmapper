@@ -1903,8 +1903,8 @@ def test_extend_proposal_rule_and_polygon():
     h = w = 60
     inside = np.zeros((h, w), bool); inside[25:35, 25:35] = True
     F = np.zeros((7, h, w), np.float32)
-    F[1, 20:40, 22:45] = 0.4                                        # EarthPV sees the whole field
-    F[1, 2:6, 2:6] = 0.9                                            # an unconnected field elsewhere
+    F[1, 20:40, 22:45] = 0.4; F[0, 20:40, 22:45] = 1                 # EarthPV and Eurac see the whole field
+    F[1, 2:6, 2:6] = 0.9; F[0, 2:6, 2:6] = 1                         # an unconnected field elsewhere
     F[-1] = extend.signed_distance(inside)
     mk = extend.propose_mask(F, inside)
     assert mk[20:40, 22:45].all() and not mk[2:6, 2:6].any()

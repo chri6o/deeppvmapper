@@ -578,7 +578,8 @@ Brandenburg zuerst, Methode im Modell verankert: jede Quelle aus `sources.yml`);
 `pvmapper/ground/extend.py`, Auftrag `ground_extend` (Netz-Spur, läuft neben den Suchläufen):
 - Je Fläche ein Fenster von mindestens 2,4 km; je 10-m-Pixel Eurac, EarthPV-Wahrscheinlichkeit, eigenes Modell (relativ zur Schwelle), NDVI, Blau,
   SWIR und Abstand zur Fläche; zwischengespeichert in `<ground>/extend/<fid>.npz`.
-- Vorschlag: ohne trainiertes Modell die Regel „mindestens eines der drei Modelle (EarthPV ab 0,15, eigenes Modell ab der halben Schwelle)“, nur mit der
+- Vorschlag: ohne trainiertes Modell die Regel der Kette „zwei von drei“ (erster Test: „eines von dreien, Schwellen gesenkt“ ließ Flächen bis aufs
+  2,6-Fache in Nachbarfelder wachsen), nur mit der
   Fläche verbundene Pixel bis 300 m, Löcher geschlossen → `quellen.erweiterung` (GeoJSON, ha vorher/nachher).
 - Prüfdialog: Vorschlag grün gestrichelt auf der Karte; „Erweiterung übernehmen“ (U) oder „Umriss bearbeiten“ (V, Ecken ziehen) und „Speichern“.
 - Speichern (`POST /api/ground/{id}/geometry`, `extend.apply_geometry`): neuer Umriss wird an allen anderen Flächen abgeschnitten; der Teil der alten

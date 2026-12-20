@@ -8,8 +8,8 @@ Per area (job kind 'ground_extend', CPU lane):
 1. `features`: a window of at least 2.4 km around the area (EarthPV needs 224 px); per 10-m pixel: Eurac (0/1), EarthPV
    probability, own Sentinel-1/-2 model probability, NDVI, blue, SWIR, signed distance to the area (m). Cached as
    `<ground>/extend/<fid>.npz` for training.
-2. `propose`: with a trained model (`extend.joblib`) its probability ≥ threshold; without one the rule "at least one of the
-   three models, EarthPV from 0.15, own model from half its threshold". Only pixels connected to the area and within
+2. `propose`: with a trained model (`extend.joblib`) its probability ≥ threshold; without one the chain's rule "two of
+   three at their thresholds". Only pixels connected to the area and within
    `max_m` of it; holes closed; minus buildings is left to the review. → `quellen.erweiterung` (GeoJSON, ha before/after).
 3. `train`: labels from saved geometries (`ground_extend_label`): pixels inside the final area 1, outside within `max_m` 0;
    histogram gradient boosting, threshold for the best F1 on a held-out fifth of the areas.
@@ -94,8 +94,10 @@ def pixel_features(poly, start: str, end: str, cfg: dict, cancel=None) -> tuple[
 
 
 def rule_mask(F: np.ndarray) -> np.ndarray:
-    eu, pe, own = F[0] > 0.5, F[1] >= 0.15, F[2] >= 0.5
-    return (eu.astype(np.uint8) + pe + own) >= 1
+    """the chain's own vote (two of three at their thresholds: 97–99 % of its finds real) – first test 20.12.2026: one of
+    three with lowered thresholds grew areas up to 2.6-fold, into neighbouring fields"""
+    eu, pe, own = F[0] > 0.5, F[1] >= 0.3, F[2] >= 1.0
+    return (eu.astype(np.uint8) + pe + own) >= 2
 
 
 def propose_mask(F: np.ndarray, inside: np.ndarray, model=None, max_m: float = MAX_M) -> np.ndarray:
