@@ -615,3 +615,5 @@ Brandenburg zuerst, Methode im Modell verankert: jede Quelle aus `sources.yml`);
 - Fehler „Die neue Fläche überdeckt die alte nicht mehr“ (20.12.2026): Ursache eine noch nicht zusammengeführte Prüfzeile der Kette genau auf dem Fund –
   das Abschneiden an „anderen Flächen“ nahm alles weg. Jetzt führt das Speichern zuerst die Doppelten der Region zusammen (bleibt die andere Zeile,
   trägt sie den neuen Umriss); ein Umriss an anderer Stelle verschiebt die Fläche statt eines Fehlers; nur ein Umriss ganz in Nachbarflächen wird abgelehnt.
+- Nachtrag: Doppelte der bearbeiteten Fläche werden in **diese** Fläche zusammengeführt (vorher gewann regionsweit die andere Zeile, die bearbeitete
+  verschwand als „doppelt“ aus der Liste); ihr besserer Prüfstatus geht über. Verlässt die Fläche dadurch die aktuelle Auswahl, sagt das die Meldung.

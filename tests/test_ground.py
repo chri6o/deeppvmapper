@@ -1979,8 +1979,9 @@ def test_extend_apply_geometry_merges_duplicates_and_adopts(con):
                        _row("ff-de-osm-wx", land="DE", region="bb", herkunft="bestand_osm", geom_zaun=box(13.0032, 52.3, 13.006, 52.302))])
     store.review(con, "ff-de-kette-d1", "confirm")
     r = extend.apply_geometry(con, "ff-de-s2-d1", box(12.9995, 52.3, 13.0035, 52.302), None, "editor")
-    assert r["id"] == "ff-de-kette-d1" and r["kept_m2"] > 0          # the duplicate was merged first, no false error
-    r2 = extend.apply_geometry(con, "ff-de-kette-d1", box(12.9995, 52.3, 13.006, 52.302), None, "editor", ["ff-de-osm-wx"])
+    assert r["id"] == "ff-de-s2-d1" and r["kept_m2"] > 0 and r["merged"] == 1   # the duplicate goes into the edited area
+    assert con.execute("SELECT pruefstatus FROM freiflaeche WHERE id = 'ff-de-s2-d1'").fetchone()[0] == "manuell_geprueft"
+    r2 = extend.apply_geometry(con, "ff-de-s2-d1", box(12.9995, 52.3, 13.006, 52.302), None, "editor", ["ff-de-osm-wx"])
     assert r2["merged"] == 1                                          # (the first save's phase west/east is cut, not doubled)
     st = dict(con.execute("SELECT id, pruefstatus || coalesce(':' || verwurf_grund, '') FROM freiflaeche").fetchall())
-    assert st["ff-de-osm-wx"] == "verworfen:doppelt:ff-de-kette-d1"
+    assert st["ff-de-osm-wx"] == "verworfen:doppelt:ff-de-s2-d1" and st["ff-de-kette-d1"] == "verworfen:doppelt:ff-de-s2-d1"

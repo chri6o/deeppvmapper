@@ -1965,7 +1965,12 @@ async function saveGround() {
     (r.cut_m2 > 0 ? ` (${fmt(r.cut_m2 / 1e4, 1)} ha an Nachbarflächen abgeschnitten)` : ""));
   closeGroundEditor(false);
   await loadGround(false, true);
-  openGroundDock(r.id || fid, true);
+  const id = r.id || fid;
+  if (groundLayer.getLayers().some((x) => x.feature.properties.id === id)) openGroundDock(id, true);
+  else {                                                     // the area left the current selection (e.g. now confirmed)
+    S.gLast = id;
+    toast(`Umriss gespeichert. Die Fläche ist jetzt „${esc(G_STATUS[r.pruefstatus] || r.pruefstatus || "geändert")}“ und steht nicht mehr in dieser Auswahl.`);
+  }
 }
 const edBase = () => M.ground ? `/api/ground/editor/${encodeURIComponent(M.ground.name)}` : `/api/datasets/${M.ds}/items/${encodeURIComponent(M.item.name)}`;
 document.addEventListener("keydown", (e) => {
