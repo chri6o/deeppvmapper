@@ -626,3 +626,5 @@ Brandenburg zuerst, Methode im Modell verankert: jede Quelle aus `sources.yml`);
   nahm alles weg. Jetzt: Doppelte über Regionsgrenzen hinweg, ihr Umriss geht in den neuen ein; bleibt nach dem Abschneiden weniger als die Hälfte
   des gezeichneten Umrisses, wird nicht gespeichert (Hinweis: Nachbarfläche per Doppelklick übernehmen); Speichern ist eine Transaktion – alles oder nichts.
   Die übernommenen Nachbarflächen erkennt der Editor jetzt auch bei konkaven Umrissen.
+  Doppelt heißt jetzt: Überdeckung über 30 % der kleineren Fläche mit dem bisherigen **oder** dem neuen Umriss – wer über einen großen Teil einer
+  Nachbarfläche zeichnet, führt sie zusammen (ihr Umriss geht ein); kleinere Überlappungen werden abgeschnitten.

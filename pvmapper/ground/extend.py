@@ -201,12 +201,13 @@ def _apply_geometry(con, fid: str, geom, proposal=None, source: str = "hand", ad
         raise KeyError(fid)
     # duplicates of the edited area go into it – the reviewer works on this area, it stays (20.12.2026: the region-wide merge
     # kept the chain's review row instead, the edited find vanished from the list as "doppelt")
+    # duplicates: overlap above 30 % of the smaller one, with the area's present outline or with the new one
     dups = [r[0] for r in con.execute("""
-        SELECT b.id FROM freiflaeche a JOIN freiflaeche b ON b.id <> a.id AND b.geom_zaun && a.geom_zaun
-          AND b.pruefstatus <> 'verworfen' AND ST_Intersects(a.geom_zaun, b.geom_zaun)
-          AND ST_Area(ST_Intersection(a.geom_zaun, b.geom_zaun)::geography)
-              > 0.3 * LEAST(ST_Area(a.geom_zaun::geography), ST_Area(b.geom_zaun::geography))
-        WHERE a.id = %s""", [fid]).fetchall()]
+        WITH g AS (SELECT geom_zaun AS g FROM freiflaeche WHERE id = %s UNION ALL SELECT ST_GeomFromWKB(%s, 4326))
+        SELECT DISTINCT b.id FROM g JOIN freiflaeche b ON b.id <> %s AND b.geom_zaun && g.g
+          AND b.pruefstatus <> 'verworfen' AND ST_Intersects(g.g, b.geom_zaun) AND ST_Area(g.g::geography) > 0
+          AND ST_Area(ST_Intersection(g.g, b.geom_zaun)::geography)
+              > 0.3 * LEAST(ST_Area(g.g::geography), ST_Area(b.geom_zaun::geography))""", [fid, geom.wkb, fid]).fetchall()]
     # (any region: the inventories of neighbouring voivodeships overlap at the border – 20.12.2026 an OSM fence of
     # Kujawsko-Pomorskie lay over a find in Wielkopolskie, was not merged and the cut emptied the find)
     # a duplicate is the same plant: its outline goes into the new one, nothing of it is lost

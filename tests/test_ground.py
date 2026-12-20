@@ -1918,7 +1918,7 @@ def test_extend_apply_geometry_cuts_and_phases(con, tmp_path):
     from shapely.geometry import box
     store.upsert(con, [_row("ff-de-s2-e1", land="DE", region="bb", herkunft="suche", geom_zaun=box(13.0, 52.3, 13.003, 52.302)),
                        _row("ff-de-osm-wn", land="DE", region="bb", herkunft="bestand_osm", geom_zaun=box(13.005, 52.3, 13.008, 52.302))])
-    new = box(12.999, 52.3, 13.006, 52.302)                          # grows west and east, into the neighbour
+    new = box(12.999, 52.3, 13.0055, 52.302)                         # grows west and east, a little into the neighbour
     r = extend.apply_geometry(con, "ff-de-s2-e1", new, None, "hand")
     assert r["added_m2"] > 0 and r["cut_m2"] > 0 and r["phase_id"] is None
     ov = con.execute("""SELECT count(*) FROM freiflaeche a JOIN freiflaeche b ON a.id < b.id
@@ -1940,8 +1940,6 @@ def test_extend_apply_geometry_cuts_and_phases(con, tmp_path):
     ov = con.execute("""SELECT count(*) FROM freiflaeche a JOIN freiflaeche b ON a.id < b.id
                         AND ST_Area(ST_Intersection(a.geom_zaun, b.geom_zaun)::geography) > 1""").fetchone()[0]
     assert ov == 0
-    with pytest.raises(ValueError):                                   # wholly inside the neighbour: nothing left
-        extend.apply_geometry(con, "ff-de-s2-e1", box(13.0055, 52.3005, 13.0075, 52.3015))
     r = extend.apply_geometry(con, "ff-de-s2-e1", box(14.0, 52.0, 14.001, 52.001))
     assert r["phase_id"] is None and r["kept_m2"] > 0                  # drawn elsewhere: the outline moves
 
@@ -2007,8 +2005,13 @@ def test_extend_apply_geometry_cross_region_duplicate_and_guard(con):
     r = extend.apply_geometry(con, "ff-pl-s2-x1", box(17.001, 52.001, 17.0025, 52.002))
     area = con.execute("SELECT flaeche_zaun_m2 FROM freiflaeche WHERE id = 'ff-pl-s2-x1'").fetchone()[0]
     assert r["merged"] == 1 and area > 50000                         # the other region's fence went in, nothing emptied
+    # three large neighbours, each over a fifth of the new outline (no duplicate), together most of it: refused, nothing changed
+    k = 0.001
+    store.upsert(con, [_row("ff-pl-osm-n1", land="PL", region="pl-a", herkunft="bestand_osm", geom_zaun=box(17.02 - 5 * k, 52.02, 17.02 + 0.6 * k, 52.02 + k)),
+                       _row("ff-pl-osm-n2", land="PL", region="pl-a", herkunft="bestand_osm", geom_zaun=box(17.02 + 1.2 * k, 52.02, 17.02 + 1.8 * k, 52.02 + 6 * k)),
+                       _row("ff-pl-osm-n3", land="PL", region="pl-a", herkunft="bestand_osm", geom_zaun=box(17.02 + 2.4 * k, 52.02, 17.02 + 8 * k, 52.02 + k))])
     before = con.execute("SELECT count(*) FROM ground_extend_label").fetchone()[0]
-    with pytest.raises(ValueError):                                   # mostly inside a neighbour: refused, nothing changed
-        extend.apply_geometry(con, "ff-pl-s2-x1", box(17.0045, 52.0, 17.0085, 52.003))
+    with pytest.raises(ValueError):
+        extend.apply_geometry(con, "ff-pl-s2-x1", box(17.02, 52.02, 17.02 + 3 * k, 52.02 + k))
     assert con.execute("SELECT count(*) FROM ground_extend_label").fetchone()[0] == before
     assert con.execute("SELECT pruefstatus FROM freiflaeche WHERE id = 'ff-pl-osm-wn2'").fetchone()[0] == "kandidat"
