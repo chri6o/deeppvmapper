@@ -28,6 +28,10 @@ STATIC = os.path.join(os.path.dirname(__file__), "static")
 CPU_KINDS = ("ground_inventory", "ground_scan", "ground_capacity", "ground_register", "ground_history", "ground_rerank", "ground_grw", "ground_coarse_model", "ground_chain_eval", "ground_history_q")     # no GPU, mostly waiting for downloads/openEO: own lane
 
 
+_nominatim_lock = threading.Lock()
+_nominatim_last = [0.0]
+
+
 def lane(job) -> str:
     """gpu | cpu (openEO, downloads) | net: orthophoto requests without GPU (ground_fine dates/chips: an hour of GUGiK probes
     blocked a single-building check in the GPU lane on 01.12.2026)"""
@@ -634,6 +638,39 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
                 raise HTTPException(404, "Fläche nicht gefunden")
             except ValueError as e:
                 raise HTTPException(400, str(e))
+
+    @app.get("/api/ground/{fid}/adresse")
+    def ground_address(fid: str):
+        """place of an area for the review dock title (OSM Nominatim reverse at the centre, village level); cached in
+        quellen.adresse – one request per area, Nominatim's usage policy (1/s, own user agent)"""
+        import requests as _rq
+        with _gcon() as con:
+            row = con.execute("SELECT quellen->'adresse', ST_Y(ST_Centroid(geom_zaun)), ST_X(ST_Centroid(geom_zaun)) "
+                              "FROM freiflaeche WHERE id = %s", [fid]).fetchone()
+            if row is None:
+                raise HTTPException(404, "Fläche nicht gefunden")
+            if row[0]:
+                return row[0]
+            with _nominatim_lock:
+                time.sleep(max(0.0, 1.0 - (time.time() - _nominatim_last[0])))
+                _nominatim_last[0] = time.time()
+                try:
+                    r = _rq.get("https://nominatim.openstreetmap.org/reverse", timeout=15,
+                                params={"lat": row[1], "lon": row[2], "format": "jsonv2", "zoom": 14, "addressdetails": 1,
+                                        "accept-language": "de"},
+                                headers={"User-Agent": "PV-Mapper (https://github.com/chri6o/deeppvmapper)"})
+                    r.raise_for_status()
+                except Exception as e:                           # noqa: BLE001
+                    raise HTTPException(502, f"Adresse nicht abrufbar: {type(e).__name__}")
+            ad = r.json().get("address") or {}
+            place = ad.get("village") or ad.get("town") or ad.get("city") or ad.get("hamlet") or ad.get("municipality") or ""
+            out = {"ort": place, "gemeinde": ad.get("municipality") if ad.get("municipality") != place else None,
+                   "kreis": ad.get("county") or ad.get("state_district"), "land": ad.get("state"), "plz": ad.get("postcode"),
+                   "text": ", ".join(x for x in [" ".join(x for x in [ad.get("postcode"), place] if x),
+                                                 ad.get("county") or ad.get("state_district"), ad.get("state")] if x)}
+            con.execute("UPDATE freiflaeche SET quellen = quellen || jsonb_build_object('adresse', %s::jsonb) WHERE id = %s",
+                        [json.dumps(out), fid])
+            return out
 
     @app.post("/api/ground/{fid}/geometry")
     def ground_geometry(fid: str, body: dict = Body(...)):

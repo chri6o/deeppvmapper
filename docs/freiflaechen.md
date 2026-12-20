@@ -591,3 +591,13 @@ Brandenburg zuerst, Methode im Modell verankert: jede Quelle aus `sources.yml`);
 - Modulflächen-Faktor 0,76 (Startwert, `ortho_modul_faktor`); `ortho calib` kalibriert ihn je Land gegen ein Register (ab 15 Anlagen mit Modulanteil
   ≥ 20 %, DE: MaStR). Ohne Aufnahmedatum (DE): keine Module im Bild und laut Rückschau ab 2023 gebaut → „Luftbild vermutlich älter als der Bau“.
   Die Modulfläche wirkt weiter erst mit `ground_ortho_use` – vorher der farbunabhängige Belegungsgrad aus dem Reihenmuster (graue/Dünnschicht-Module).
+
+### Prüfdialog, Runde 3 (Christoph, 20.12.2026)
+
+- Sentinel-2-Ausschnitte enger: quadratisch um die Fläche, Rand ein Viertel der größeren Seite (mindestens 80 m) statt fester 400 m; 480 px (Cache `_v3`).
+- Umriss-Werkzeug als eigene Leiste oben rechts auf der Karte (wie bei den Dachanlagen): Vorschlag übernehmen (U), Bearbeiten (V), Speichern, Abbrechen.
+  Ursache des Fehlers: die Flächen sind MultiPolygone, Leaflet.draw bearbeitet nur einfache Polygone – jetzt je Teil ein bearbeitbares Polygon.
+  Während der Bearbeitung öffnen Klicks keine andere Fläche und die Prüftasten ruhen.
+- Erkennungsergebnisse als kompakte Liste (eine Zeile je Befund: Icon, Bezeichnung, Wert, Detail mit Tooltip).
+- Adresse im Titel: OSM-Nominatim-Rückwärtssuche am Mittelpunkt (Ortsebene: PLZ Ort, Kreis, Land), einmal je Fläche, gespeichert in `quellen.adresse`;
+  höchstens eine Anfrage je Sekunde.

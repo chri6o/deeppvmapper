@@ -32,15 +32,21 @@ def window(when: str, today: dt.date | None = None) -> tuple[str, str, float]:
     return f"{t.year - 3}-06-01", f"{t.year - 3}-10-01", 15
 
 
-def render(geom, when: str, margin_m: float = 400, today: dt.date | None = None) -> tuple[bytes, str]:
-    """JPEG of the clearest scene in the window around the find (outline red) and its date"""
+def render(geom, when: str, margin_m: float | None = None, today: dt.date | None = None) -> tuple[bytes, str]:
+    """JPEG of the clearest scene in a square window around the find (outline red) and its date. The margin follows the
+    size of the find (20.12.2026, Christoph: a fixed 400 m left the outline small in a wide frame): a quarter of its
+    larger side, at least 80 m"""
     from PIL import Image, ImageDraw
     from .. import geo
     b = geom.bounds
-    m = margin_m / 111320
     lat = (b[1] + b[3]) / 2
-    mx = m / max(np.cos(np.radians(lat)), 0.2)
-    bbox = [b[0] - mx, b[1] - m, b[2] + mx, b[3] + m]
+    k = max(np.cos(np.radians(lat)), 0.2)
+    w_m, h_m = (b[2] - b[0]) * 111320 * k, (b[3] - b[1]) * 111320
+    side = max(w_m, h_m)
+    half = side / 2 + (margin_m if margin_m is not None else max(80.0, 0.25 * side))
+    cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+    m, mx = half / 111320, half / 111320 / k
+    bbox = [cx - mx, cy - m, cx + mx, cy + m]
     start, end, cloud = window(when, today)
     items = local_s2.search(bbox, start, end, cloud)
     if not items:
@@ -58,7 +64,7 @@ def render(geom, when: str, margin_m: float = 400, today: dt.date | None = None)
     best = max(ok, key=lambda x: x[1]["properties"]["datetime"])[1] if ok else max(scored, key=lambda x: x[0])[1]
     rgb = np.dstack([local_s2.read_retry(best["assets"][k]["href"], g) for k in ("red", "green", "blue")]).astype(np.float32)
     img = (np.clip(rgb / 2000, 0, 1) ** 0.8 * 255).astype(np.uint8)
-    scale = max(1, int(round(360 / max(img.shape[:2]))))
+    scale = max(1, int(round(480 / max(img.shape[:2]))))
     im = Image.fromarray(img).resize((img.shape[1] * scale, img.shape[0] * scale), Image.NEAREST)
     draw = ImageDraw.Draw(im)
     t = g["transform"]
@@ -74,7 +80,7 @@ def render(geom, when: str, margin_m: float = 400, today: dt.date | None = None)
 
 def get(cfg: dict, fid: str, geom, when: str) -> tuple[bytes, str]:
     """cached cutout (and date) of a find"""
-    f = os.path.join(cache_dir(cfg), f"{fid}_{when}_v2.jpg")
+    f = os.path.join(cache_dir(cfg), f"{fid}_{when}_v3.jpg")
     if os.path.exists(f):
         return open(f, "rb").read(), open(f + ".date").read() if os.path.exists(f + ".date") else ""
     data, date = render(geom, when)
