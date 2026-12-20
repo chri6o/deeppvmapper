@@ -83,10 +83,10 @@ const G_TXT = { bestand_osm: "OSM", bestand_tzsam: "TZ-SAM", suche: "neu gefunde
 const groundLayer = L.geoJSON(null, {
   style: (f) => f.properties.pruefstatus === "verworfen" ? { color: "#64748b", weight: 1, dashArray: "4 3", fillOpacity: .05 }
     : { color: G_COL[f.properties.herkunft] || "#64748b", weight: 2, fillOpacity: f.properties.herkunft === "suche" ? .3 : .12 },
-  onEachFeature: (f, l) => l.bindPopup(() => groundPopup(f.properties), { maxWidth: 420, minWidth: 320 }),
+  onEachFeature: (f, l) => l.on("click", () => openGroundDock(f.properties.id, false)),
 });
 layerCtl.addOverlay(groundLayer, "Freiflächen");
-function groundPopup(p) {
+function groundPopup(p, detail) {
   const q = p.quellen || {}, z = p.zeitreihe || {};
   const osmLinks = (q.osm || []).map((k) => `<a href="https://www.openstreetmap.org/${{ w: "way", r: "relation", n: "node" }[k[0]] || "way"}/${k.slice(1)}" target="_blank">${esc(k)}</a>`).join(", ");
   const months = Object.keys(z).sort().map((m) => `${m}: ${z[m].s2 == null ? "–" : Math.round(z[m].s2 * 100) + " %"}`).join(" · ");
@@ -112,9 +112,79 @@ function groundPopup(p) {
     `${q.osm_spaeter ? `<br>Inzwischen in OpenStreetMap kartiert: <a href="https://www.openstreetmap.org/${esc(q.osm_spaeter.id.replace(/^ff-[a-z]+-osm-/, "").replace(/^r/, "relation/").replace(/^w/, "way/"))}" target="_blank" rel="noopener">${esc(q.osm_spaeter.name || q.osm_spaeter.id)}</a>${q.osm_spaeter.start_date ? ", Inbetriebnahme " + esc(q.osm_spaeter.start_date) : ""}` : ""}` +
     (q.osm_name ? `<br><span class="muted">${esc(p.id)}</span>` : "") +
     // blind sample: no recommendation, score or radar – the hand check decides on the imagery alone
-    groundChipHtml(p) + groundS2Html(p) +
+    (detail ? "" : groundChipHtml(p) + groundS2Html(p)) +
     (S.gBlind ? `<div class="muted">Stichprobe ${esc(q.stichprobe?.name || "")}, Nr. ${esc(q.stichprobe?.nr ?? "")} – blind: Hintergrund „Satellit“ oder „Sentinel-2“ nutzen, wo das Luftbild älter ist</div>` : groundFineHtml(p)) +
-    groundReviewHtml(p);
+    (detail ? "" : groundReviewHtml(p));
+}
+// review dock (20.12.2026, Christoph: the popup hid the map background with the orthophoto, the Sentinel-2 images were too
+// small, the facts hard to take in): a panel at the right edge of the map, the area stays visible left of it; key facts as
+// icon tiles, the images at full panel width, the review buttons at the bottom, everything else folded away
+const G_METHOD_ICON = { modulflaeche: "▦", zaunflaeche: "⬚", zaunflaeche_kalibriert: "⬚", s2_polygon: "🛰", s2_kalibriert: "🛰", luftbild: "▦" };
+const G_ORIGIN_ICON = { bestand_osm: "🗺", bestand_tzsam: "🌐", suche: "🛰" };
+function gTile(icon, label, value, sub, cls) {
+  return `<div class="gt ${cls || ""}"><div class="gt-i">${icon}</div><div><div class="gt-l">${esc(label)}</div>` +
+    `<div class="gt-v">${value}</div>${sub ? `<div class="gt-s">${sub}</div>` : ""}</div></div>`;
+}
+function groundDockHtml(p) {
+  const q = p.quellen || {}, z = p.zeitreihe || {}, k = Object.keys(z).sort().pop();
+  const mw = (v) => fmt(v / 1000, 1);
+  const kwp = p.kwp_min != null ? `${mw(p.kwp_min)}–${mw(p.kwp_max)} MWp` : "–";
+  const dens = p.kwp_min != null && p.flaeche_zaun_m2 ? (p.kwp_min + p.kwp_max) / 2000 / (p.flaeche_zaun_m2 / 1e4) : null;
+  const meth = `${G_METHOD_ICON[p.methode] || ""} ${esc(G_METHOD[p.methode] || p.methode || "")}` + (dens ? ` · ${fmt(dens, 2)} MWp/ha` : "");
+  const built = p.bau_quartal ? `${esc(p.inbetrieb_quartal || p.bau_quartal)}${p.bau_vorlaeufig ? ' <span class="gbadge warn">vorläufig</span>' : ""}` : "–";
+  const builtSub = p.bau_quartal && p.inbetrieb_quartal ? `Inbetriebnahme geschätzt · sichtbar ab ${esc(p.bau_quartal)}` : p.bau_quartal ? "Sentinel-2/Radar-Rückschau" : "noch nicht datiert";
+  const share = k && z[k].s2 != null ? z[k].s2 : null;
+  const conf = [];
+  if (share != null) conf.push(`Suche ${Math.round(share * 100)} % der Fläche als PV`);
+  if (p.rueckschau_konfidenz != null) conf.push(`Rückschau ${Math.round(p.rueckschau_konfidenz * 100)} %`);
+  const confV = share != null ? `<span class="gbar"><span style="width:${Math.round(share * 100)}%"></span></span>` : "–";
+  const radar = p.vv_kontrast_db != null ? `${p.vv_kontrast_db > 0 ? "+" : ""}${String(p.vv_kontrast_db).replace(".", ",")} dB` : "–";
+  const radarOk = p.vv_kontrast_db != null && p.vv_kontrast_db <= -1.5;
+  const reg = p.mastr ? `MaStR ${mw(p.mastr.kw)} MWp` : q.grw ? `GRW ${esc(q.grw.jahr)}-Q${esc(q.grw.quartal ?? "?")}` : q.osm_leistung_kwp ? `OSM ${mw(q.osm_leistung_kwp)} MWp` : "–";
+  const regSub = p.mastr ? `in Betrieb ${esc((p.mastr.von || "").slice(0, 7))}, ${p.mastr.abstand_m ? fmt(p.mastr.abstand_m) + " m" : "in der Fläche"}` : "";
+  const fine = q.feinpruefung;
+  const blind = S.gBlind;
+  return `<div class="gd-head"><div><b>${esc(q.osm_name || (G_TXT[p.herkunft] || p.herkunft) + " · " + fmt(p.flaeche_zaun_m2 / 1e4, 1) + " ha")}</b>` +
+      `<div class="muted">${esc(p.id)}</div></div><button class="gd-x" title="Schließen (Esc)">✕</button></div>` +
+    `<div class="gd-body">` +
+    `<div class="gtiles">` +
+      gTile("⚡", "Leistung (DC)", blind ? "·" : kwp, blind ? "" : meth) +
+      gTile("📅", "Inbetriebnahme", blind ? "·" : built, blind ? "" : builtSub) +
+      gTile("🧩", "Anlagenart", esc(G_TYPES[p.typ] || p.typ || "unbekannt"), `${fmt(p.flaeche_zaun_m2 / 1e4, 1)} ha`) +
+      gTile(G_ORIGIN_ICON[p.herkunft] || "•", "Erkannt durch", esc(G_TXT[p.herkunft] || p.herkunft),
+        p.herkunft === "suche" ? "Sentinel-2/-1, zwei von drei Modellen" : "") +
+      gTile("🎯", "Konfidenz", blind ? "·" : confV, blind ? "" : esc(conf.join(" · "))) +
+      gTile("📡", "Radar VV ggü. Umgebung", blind ? "·" : radar, blind || p.vv_kontrast_db == null ? "" : radarOk ? "✓ typisch für Modulfelder" : "untypisch für Modulfelder",
+        blind ? "" : p.vv_kontrast_db == null ? "" : radarOk ? "ok" : "bad") +
+      gTile("🏛", "Register", blind ? "·" : reg, blind ? "" : regSub) +
+      (fine && !blind ? gTile(G_EMP_ICON[fine.empfehlung] || "?", "Luftbild-Prüfung", esc(G_EMP_TXT[fine.empfehlung] || fine.empfehlung).replace("Empfehlung: ", ""),
+        esc(`Luftbild ${fine.luftbild_monat || "?"}`)) : "") +
+    `</div>` +
+    groundS2Html(p) + groundChipHtml(p) +
+    (blind ? "" : `<details class="gd-more"><summary>Alle Angaben</summary>${groundPopup(p, true)}</details>`) +
+    `</div><div class="gd-foot">${groundReviewHtml(p)}</div>`;
+}
+function openGroundDock(id, fit) {
+  const l = groundLayer.getLayers().find((x) => x.feature.properties.id === id);
+  if (!l) return;
+  const p = l.feature.properties, dock = $("#g-dock");
+  S.gLast = id; S.gOpen = id;
+  $$("#g-list tr.sel").forEach((x) => x.classList.remove("sel"));
+  $(`#g-list tr[data-id="${CSS.escape(id)}"]`)?.classList.add("sel");
+  dock.innerHTML = groundDockHtml(p);
+  dock.classList.remove("hidden");
+  groundLayer.eachLayer((x) => x.setStyle?.({ weight: x === l ? 4 : 2 }));
+  if (fit) map.fitBounds(l.getBounds(), { maxZoom: 17, paddingTopLeft: [40, 40], paddingBottomRight: [dock.offsetWidth + 40, 40] });
+  dock.querySelector(".gd-x").onclick = closeGroundDock;
+  dock.querySelectorAll(".g-review [data-act]").forEach((el) => {
+    const act = el.dataset.act;
+    el.onclick = () => groundReview(id, act, el.dataset.typ ? { typ: el.dataset.typ } : el.dataset.reason ? { reason: el.dataset.reason } : {});
+  });
+}
+function closeGroundDock() {
+  $("#g-dock").classList.add("hidden");
+  S.gOpen = null;
+  groundLayer.eachLayer((x) => x.setStyle?.({ weight: 2 }));
 }
 const G_METHOD = { modulflaeche: "Modulfläche × Wirkungsgrad nach Baujahr", zaunflaeche: "Zaunfläche × Leistungsdichte nach Typ und Baujahr",
   zaunflaeche_kalibriert: "Zaunfläche × Leistungsdichte (mit MaStR kalibriert)", s2_polygon: "Sentinel-2-Fläche × Leistungsdichte (grob)" };
@@ -190,7 +260,7 @@ function groundReviewHtml(p) {
 async function groundReview(id, action, extra = {}) {
   try { await api(`/api/ground/${encodeURIComponent(id)}/review`, { json: { action, ...extra } }); }
   catch (e) { toast("Fehler: " + e.message); return; }
-  map.closePopup();
+  closeGroundDock();
   const t = extra.typ ? ` (${G_TYPES[extra.typ]})` : "";
   toast((action === "confirm" ? "Bestätigt" : action === "discard" ? "Verworfen" : action === "reset" ? "Zurückgesetzt" :
     action === "no_image" ? "Zurückgestellt (kein Luftbild)" : "Typ gespeichert") + t);
@@ -198,17 +268,6 @@ async function groundReview(id, action, extra = {}) {
   await loadGround(false, true);
   if (["confirm", "discard", "no_image"].includes(action)) groundNext();
 }
-map.on("popupopen", (e) => {
-  const box = e.popup.getElement()?.querySelector(".g-review");
-  if (!box) return;
-  const id = box.dataset.id;
-  S.gOpen = id;
-  box.querySelectorAll("[data-act]").forEach((el) => {
-    const act = el.dataset.act;
-    el.onclick = () => groundReview(id, act, el.dataset.typ ? { typ: el.dataset.typ } : el.dataset.reason ? { reason: el.dataset.reason } : {});
-  });
-});
-map.on("popupclose", () => { S.gOpen = null; });
 function groundNext() {
   const rows = $$("#g-list tr.click");
   if (!rows.length) { toast("Keine weiteren Flächen in dieser Auswahl"); return; }
@@ -218,6 +277,7 @@ function groundNext() {
 document.addEventListener("keydown", (e) => {
   if (currentTab() !== "ground" || ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
   if (e.key === "n" || e.key === "N") groundNext();
+  if (e.key === "Escape" && S.gOpen) { closeGroundDock(); return; }
   if (!S.gOpen) return;                                  // keys for the open area: 1–5 confirm with type, Enter confirm without type
   const typ = Object.keys(G_KEYS).find((k) => G_KEYS[k] === e.key);
   const reason = G_REASON_BTN.find((r) => r[3] === e.key.toUpperCase());
@@ -267,7 +327,7 @@ async function loadGround(fit, keepView) {
     const l = groundLayer.getLayers().find((x) => x.feature.properties.id === tr.dataset.id);
     S.gLast = tr.dataset.id;
     $$("#g-list tr.sel").forEach((x) => x.classList.remove("sel")); tr.classList.add("sel");
-    if (l) { map.fitBounds(l.getBounds(), { maxZoom: 17, padding: [40, 40] }); l.openPopup(); }
+    if (l) openGroundDock(tr.dataset.id, true);
   });
   if (fit && !keepView && groundLayer.getLayers().length) map.fitBounds(groundLayer.getBounds(), { maxZoom: 15 });
   groundOrtho();

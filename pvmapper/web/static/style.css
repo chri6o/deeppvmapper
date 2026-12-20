@@ -207,3 +207,35 @@ header a.sysl:hover { opacity: 1; }
 .gs2 figure { margin: 0; flex: 1 1 45%; min-width: 160px; }
 .gs2 img { width: 100%; border: 1px solid var(--line, #ccc); border-radius: 4px; image-rendering: pixelated; }
 .gs2 figcaption { font-size: 11px; }
+
+/* review dock (20.12.2026): right edge of the map, the area stays visible */
+#g-dock { position: absolute; top: 10px; right: 10px; bottom: 10px; width: 440px; max-width: calc(100% - 20px); z-index: 1000;
+  display: flex; flex-direction: column; background: var(--panel); border-radius: 10px; box-shadow: 0 6px 24px rgba(20,33,61,.25); overflow: hidden; }
+#g-dock.hidden { display: none; }
+#g-dock .gd-head { display: flex; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+#g-dock .gd-x { background: none; border: 0; font-size: 18px; cursor: pointer; color: var(--muted); }
+#g-dock .gd-body { flex: 1; overflow-y: auto; padding: 10px 12px; }
+#g-dock .gd-foot { border-top: 1px solid var(--line); padding: 8px 12px; max-height: 42%; overflow-y: auto; background: #fafbfc; }
+.gtiles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+.gt { display: flex; gap: 8px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; min-width: 0; }
+.gt.ok { border-color: #9fd3a6; background: #f2faf3; } .gt.bad { border-color: #f1b3b3; background: #fdf3f3; }
+.gt-i { font-size: 18px; line-height: 1.2; width: 22px; text-align: center; flex: none; }
+.gt-l { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .02em; }
+.gt-v { font-weight: 600; font-size: 14px; }
+.gt-s { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+.gbadge { font-size: 10.5px; padding: 1px 5px; border-radius: 8px; font-weight: 500; }
+.gbadge.warn { background: #fff1c7; color: #8a5a00; }
+.gbar { display: inline-block; width: 90px; height: 8px; border-radius: 4px; background: #e8ebf0; vertical-align: middle; overflow: hidden; }
+.gbar span { display: block; height: 100%; background: var(--ok); }
+#g-dock .gs2 { flex-direction: column; }
+#g-dock .gs2 figure { flex: none; min-width: 0; }
+#g-dock .gs2 img, #g-dock .gchip img { width: 100%; max-width: none; }
+#g-dock .gd-more summary { cursor: pointer; color: var(--muted); margin: 8px 0 4px; }
+@media (max-width: 900px) { #g-dock { top: auto; left: 10px; width: auto; height: 62%; } }
+#g-dock { width: 480px; }
+#g-dock .gd-foot { max-height: 34%; padding: 6px 10px; }
+#g-dock .gd-foot .ggroup { margin: 4px 0; padding: 4px 6px; }
+#g-dock .gd-foot .gh { font-size: 11px; margin-bottom: 2px; }
+#g-dock .gd-foot .gbtn { font-size: 12px; padding: 3px 6px; margin: 2px 2px 0 0; }
+#g-dock .gd-foot .gbtn kbd { font-size: 10px; }
+#g-dock .gd-foot .gstate, #g-dock .gd-foot .glast { font-size: 12px; margin: 0 0 2px; }

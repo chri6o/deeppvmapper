@@ -527,3 +527,11 @@ nur noch im eigenen Suchmodell. Jetzt: `history_local.group_series_s1` liest je 
 `history_q` bekommt fünf Radar-Merkmale (VV und VH der Fläche, Fläche minus Ring, VV-Kontrast gegen den eigenen Anfang); Quartale ohne
 wolkenfreies Sentinel-2 zählen mit, wenn Radar da ist. Spalten ohne Werte bleiben beim Training außen vor. Der Prüfdialog zeigt wieder den
 Radarkontrast (VV Fläche minus Umgebung im letzten Quartal; Modulfelder um −3 dB). Abschaltbar mit `radar: false`. Der Nachprüf-Score bleibt aus.
+
+### Prüfdialog als Seitenleiste (Christoph, 20.12.2026)
+
+Das Kartenfenster verdeckte den Kartenhintergrund (oft das Luftbild), die beiden Sentinel-2-Bilder waren zu klein. Jetzt: Seitenleiste am rechten
+Kartenrand (`#g-dock`), die Fläche wird links davon eingepasst; oben Kacheln mit Icons (Leistung mit Methode und MWp/ha, Inbetriebnahme mit
+„sichtbar ab“, Anlagenart und Fläche, Erkennung, Konfidenz als Balken, Radarkontrast, Register, Luftbild-Prüfung), darunter die Sentinel-2-Bilder
+und der Luftbild-Ausschnitt in voller Breite, unten die Prüfknöpfe (Tasten wie bisher, Esc schließt), alle übrigen Angaben eingeklappt.
+In der blinden Stichprobe bleiben Modellwerte verborgen.
