@@ -155,12 +155,48 @@ def load_model(cfg: dict):
 
 # -- saving a geometry: cut at the others, added part as its own construction phase ------------------------------------
 
-def apply_geometry(con, fid: str, geom, proposal=None, source: str = "hand") -> dict:
-    """new outline of area `fid` (WGS84 shapely). Returns {kept_ha, phase_id, phase_ha, cut_ha}."""
+def adopt_areas(con, fid: str, ids: list) -> int:
+    """neighbouring areas taken into this outline in the editor (double-click on a yellow outline): merged into `fid` – they
+    leave the list as 'doppelt:<fid>', the better review status goes over to `fid` (as store.dedupe)"""
+    n = 0
+    for oid in ids or []:
+        if oid == fid:
+            continue
+        r = con.execute(f"SELECT {store_rank()} FROM freiflaeche WHERE id = %s AND pruefstatus <> 'verworfen'", [oid]).fetchone()
+        if not r:
+            continue
+        mine = con.execute(f"SELECT {store_rank()} FROM freiflaeche WHERE id = %s", [fid]).fetchone()[0]
+        if r[0] > mine:
+            con.execute("""UPDATE freiflaeche SET pruefstatus = (SELECT pruefstatus FROM freiflaeche WHERE id = %s), verwurf_grund = NULL
+                           WHERE id = %s""", [oid, fid])
+        con.execute("""UPDATE freiflaeche SET pruefstatus = 'verworfen', verwurf_grund = %s, updated_at = now(),
+                         historie = historie || %s::jsonb WHERE id = %s""",
+                    [f"doppelt:{fid}"[:200], json.dumps([{"aktion": "discard", "von": "editor", "notiz": f"in {fid} übernommen"}]), oid])
+        n += 1
+    return n
+
+
+def store_rank() -> str:
+    from . import store
+    return store.RANK_SQL
+
+
+def apply_geometry(con, fid: str, geom, proposal=None, source: str = "hand", adopt: list | None = None) -> dict:
+    """new outline of area `fid` (WGS84 shapely). Returns {id, kept_m2, phase_id, phase_m2, cut_m2, merged}.
+    Duplicates of the area are merged first (20.12.2026: an unmerged review row of the chain lay exactly on the find, the cut at
+    "other areas" removed everything – "the new area no longer covers the old one"); `adopt`: neighbours taken in."""
     from shapely import wkb
     from shapely.geometry import MultiPolygon
     from . import store
     schema(con)
+    reg = con.execute("SELECT region FROM freiflaeche WHERE id = %s", [fid]).fetchone()
+    if reg is None:
+        raise KeyError(fid)
+    store.dedupe(con, reg[0])
+    gone = con.execute("SELECT verwurf_grund FROM freiflaeche WHERE id = %s AND pruefstatus = 'verworfen'", [fid]).fetchone()
+    if gone and (gone[0] or "").startswith("doppelt:"):
+        fid = gone[0][8:]                                       # the duplicate that stays carries the new outline
+    merged = adopt_areas(con, fid, adopt or [])
     row = con.execute("""SELECT ST_AsBinary(geom_zaun), land, region, herkunft, pruefstatus, typ, first_seen
                          FROM freiflaeche WHERE id = %s""", [fid]).fetchone()
     if row is None:
@@ -177,15 +213,17 @@ def apply_geometry(con, fid: str, geom, proposal=None, source: str = "hand") -> 
         new = new.difference(o)
     keep = old.intersection(new).buffer(0)
     add = new.difference(old).buffer(0)
-    if keep.is_empty:
-        raise ValueError("Die neue Fläche überdeckt die alte nicht mehr.")
+    if new.is_empty:
+        raise ValueError("Der neue Umriss liegt vollständig in Nachbarflächen. Nachbarfläche per Doppelklick übernehmen oder Umriss ändern.")
+    if keep.is_empty:                                           # drawn somewhere else: the outline moves, no construction phase
+        keep, add = new, new.difference(new)
     mp = lambda g: g if g.geom_type == "MultiPolygon" else MultiPolygon([p for p in getattr(g, "geoms", [g]) if p.geom_type == "Polygon"])  # noqa: E731
     con.execute("""INSERT INTO ground_extend_label (fid, geom_alt, geom_vorschlag, geom_neu, quelle)
                    VALUES (%s, ST_GeomFromWKB(%s, 4326), ST_GeomFromWKB(%s, 4326), ST_GeomFromWKB(%s, 4326), %s)""",
                 [fid, mp(old).wkb, mp(proposal).wkb if proposal is not None else None, mp(new).wkb, source])
     con.execute("""UPDATE freiflaeche SET geom_zaun = ST_GeomFromWKB(%s, 4326), flaeche_zaun_m2 = ST_Area(ST_GeomFromWKB(%s, 4326)::geography),
                      quellen = quellen - 'erweiterung', updated_at = now() WHERE id = %s""", [mp(keep).wkb, mp(keep).wkb, fid])
-    out = {"kept_m2": round(_area(keep)), "cut_m2": round(cut), "phase_id": None, "phase_m2": 0}
+    out = {"id": fid, "kept_m2": round(_area(keep)), "cut_m2": round(cut), "phase_id": None, "phase_m2": 0, "merged": merged}
     a = _area(add) if not add.is_empty else 0
     if a >= MIN_PHASE_M2:
         n = con.execute("SELECT count(*) FROM freiflaeche WHERE id LIKE %s", [fid + "-a%"]).fetchone()[0] + 1

@@ -1929,8 +1929,10 @@ def test_extend_apply_geometry_cuts_and_phases(con, tmp_path):
     q = con.execute("SELECT quellen FROM freiflaeche WHERE id = 'ff-de-s2-e1-a1'").fetchone()[0]
     assert q["bauabschnitt_von"] == "ff-de-s2-e1"
     assert con.execute("SELECT count(*) FROM ground_extend_label").fetchone()[0] == 1
-    with pytest.raises(ValueError):
-        extend.apply_geometry(con, "ff-de-s2-e1", box(14.0, 52.0, 14.001, 52.001))
+    with pytest.raises(ValueError):                                   # wholly inside the neighbour: nothing left
+        extend.apply_geometry(con, "ff-de-s2-e1", box(13.0055, 52.3005, 13.0075, 52.3015))
+    r = extend.apply_geometry(con, "ff-de-s2-e1", box(14.0, 52.0, 14.001, 52.001))
+    assert r["phase_id"] is None and r["kept_m2"] > 0                  # drawn elsewhere: the outline moves
 
 
 def test_extend_train_from_labels(con, tmp_path):
@@ -1966,3 +1968,19 @@ def test_ground_editor_pixel_roundtrip():
     assert len(px) == 1 and back.symmetric_difference(poly).area / poly.area < 0.01
     with pytest.raises(ValueError):
         editor.px_to_geom([[[0, 0], [1, 1]]], meta)
+
+
+def test_extend_apply_geometry_merges_duplicates_and_adopts(con):
+    from pvmapper.ground import extend
+    from shapely.geometry import box
+    g = box(13.0, 52.3, 13.003, 52.302)
+    store.upsert(con, [_row("ff-de-s2-d1", land="DE", region="bb", herkunft="suche", geom_zaun=g),
+                       _row("ff-de-kette-d1", land="DE", region="bb", herkunft="suche", geom_zaun=box(13.0, 52.3, 13.0031, 52.3021)),
+                       _row("ff-de-osm-wx", land="DE", region="bb", herkunft="bestand_osm", geom_zaun=box(13.0032, 52.3, 13.006, 52.302))])
+    store.review(con, "ff-de-kette-d1", "confirm")
+    r = extend.apply_geometry(con, "ff-de-s2-d1", box(12.9995, 52.3, 13.0035, 52.302), None, "editor")
+    assert r["id"] == "ff-de-kette-d1" and r["kept_m2"] > 0          # the duplicate was merged first, no false error
+    r2 = extend.apply_geometry(con, "ff-de-kette-d1", box(12.9995, 52.3, 13.006, 52.302), None, "editor", ["ff-de-osm-wx"])
+    assert r2["merged"] == 1                                          # (the first save's phase west/east is cut, not doubled)
+    st = dict(con.execute("SELECT id, pruefstatus || coalesce(':' || verwurf_grund, '') FROM freiflaeche").fetchall())
+    assert st["ff-de-osm-wx"] == "verworfen:doppelt:ff-de-kette-d1"

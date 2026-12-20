@@ -722,7 +722,7 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
         from ..ground import editor as ged
         with _gcon() as con:
             try:
-                return ged.save(con, cfg(), fid, body["name"], body.get("polygons") or [])
+                return ged.save(con, cfg(), fid, body["name"], body.get("polygons") or [], body.get("adopt") or [])
             except KeyError:
                 raise HTTPException(404, "Fläche oder Bild nicht gefunden")
             except ValueError as e:

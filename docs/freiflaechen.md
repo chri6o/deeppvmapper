@@ -607,7 +607,11 @@ Brandenburg zuerst, Methode im Modell verankert: jede Quelle aus `sources.yml`);
 - „Umriss bearbeiten“ (V, Leiste oben rechts) öffnet die Fläche im Editor der Trainingsansicht mit all seinen Werkzeugen: Zeiger (Ecken und Flächen ziehen,
   Doppelklick auf Kante = neue Ecke, Entf), Hand, Lupe, Polygon, Rechteck, gedrehtes Rechteck, Umriss suchen mit Toleranz, Fang an Bildecken und
   Nachbarflächen, Rückgängig, Vorschlag gestrichelt (O) und übernehmen (M). Hintergrund: neuestes amtliches Luftbild am Ort (Polen GUGiK mit
-  Aufnahmemonat) oder per „Luftbild ⇄ Sentinel-2“ (L) das klarste Sentinel-2-Bild der letzten 200 Tage. Nachbarflächen grau.
+  Aufnahmemonat) oder per „Luftbild ⇄ Sentinel-2“ (L) das klarste Sentinel-2-Bild der letzten 200 Tage. Nachbarflächen gelb gestrichelt; Doppelklick hinein übernimmt eine Nachbarfläche (beim Speichern zusammengeführt, `doppelt:<id>`, besserer Prüfstatus geht über).
   Enter speichert: an Nachbarflächen abgeschnitten, Hinzugekommenes eigener Bauabschnitt, Trainingsbeispiel (`ground/editor.py`, `/api/ground/{id}/editor`).
 - Prüfdialog: Linien-Icons statt Emoji, ruhigere Befundliste (Trennlinien, Tabellenziffern), Ort mit Pin im Titel, Bildunterschriften sichtbar,
   Tastaturfokus sichtbar; alles ohne Scrollen bei 1600 × 960.
+
+- Fehler „Die neue Fläche überdeckt die alte nicht mehr“ (20.12.2026): Ursache eine noch nicht zusammengeführte Prüfzeile der Kette genau auf dem Fund –
+  das Abschneiden an „anderen Flächen“ nahm alles weg. Jetzt führt das Speichern zuerst die Doppelten der Region zusammen (bleibt die andere Zeile,
+  trägt sie den neuen Umriss); ein Umriss an anderer Stelle verschiebt die Fläche statt eines Fehlers; nur ein Umriss ganz in Nachbarflächen wird abgelehnt.

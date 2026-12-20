@@ -152,18 +152,18 @@ def _payload(con, meta: dict, area, prop, fid: str) -> dict:
     win = geo.Window(meta["crs"], gt[0], gt[3] + gt[5] * meta["height"], gt[0] + gt[1] * meta["width"], gt[3],
                      meta["width"], meta["height"])
     frame = geo.reproject(box(win.minx, win.miny, win.maxx, win.maxy), win.crs, "EPSG:4326")
-    others = [wkb.loads(bytes(r[0])) for r in con.execute(
-        """SELECT ST_AsBinary(geom_zaun) FROM freiflaeche WHERE id <> %s AND pruefstatus <> 'verworfen'
+    others = [(r[0], wkb.loads(bytes(r[1]))) for r in con.execute(
+        """SELECT id, ST_AsBinary(geom_zaun) FROM freiflaeche WHERE id <> %s AND pruefstatus <> 'verworfen'
            AND geom_zaun && ST_GeomFromWKB(%s, 4326)""", [fid, frame.wkb]).fetchall()]
     return {**{k: meta[k] for k in ("name", "width", "height", "res_m", "quelle", "monat", "bg")},
             "polygons": _poly_px(area, win), "ghost": _poly_px(prop, win) if prop is not None else [],
-            "others": [r for o in others for r in _poly_px(o, win)]}
+            "others": [{"id": i, "rings": _poly_px(o, win)} for i, o in others]}
 
 
-def save(con, cfg: dict, fid: str, name: str, polys: list) -> dict:
+def save(con, cfg: dict, fid: str, name: str, polys: list, adopt: list | None = None) -> dict:
     from . import extend
     mp = os.path.join(workdir(cfg), os.path.basename(name) + ".json")
     if not os.path.exists(mp):
         raise KeyError(name)
     meta = json.load(open(mp))
-    return extend.apply_geometry(con, fid, px_to_geom(polys, meta), None, "editor")
+    return extend.apply_geometry(con, fid, px_to_geom(polys, meta), None, "editor", adopt)

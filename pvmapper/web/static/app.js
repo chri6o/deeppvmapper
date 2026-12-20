@@ -1471,7 +1471,7 @@ function info2(extra = "") {
     const g = M.ground, n = pvPolys().length;
     $("#e-info").innerHTML = `<b>${esc(g.title || g.fid)}</b> · ${g.bg === "s2" ? "Sentinel-2" : "Luftbild"} ${esc(g.monat || "")} (${esc(g.quelle || "")}, ${fmt(g.res, 2)} m/Pixel)` +
       ` · ${n} ${n === 1 ? "Teilfläche" : "Teilflächen"}, ${fmt(areaM2() / 1e4, 2)} ha${M.ghost ? " · Vorschlag gestrichelt – M übernimmt ihn" : ""}` +
-      ` · Nachbarflächen grau, der neue Umriss wird an ihnen abgeschnitten; Hinzugekommenes wird eigener Bauabschnitt${extra ? " · " + extra : ""}` +
+      ` · Nachbarflächen gelb gestrichelt: Doppelklick hinein übernimmt sie, sonst wird an ihnen abgeschnitten; Hinzugekommenes wird eigener Bauabschnitt${extra ? " · " + extra : ""}` +
       `<span class="hint" style="color:#8f9bb3"> · Werkzeug <b>${TOOL_TXT[M.tool]}</b>${M.snap ? " · Fang an" : ""} · L Luftbild/Sentinel-2 · Enter speichert · <a href="#" id="e-helplink">Tasten (?)</a></span>`;
     const hl = $("#e-helplink"); if (hl) hl.onclick = (e) => { e.preventDefault(); toggleHelp(); };
     return;
@@ -1745,6 +1745,19 @@ window.addEventListener("mouseup", (e) => {
 });
 cv.addEventListener("dblclick", (e) => {
   e.preventDefault();
+  if (M.ground && M.tool !== "poly") {                          // ground: double-click into a yellow neighbour takes it over
+    const p = toImg(e);
+    const own = M.polys.some((q) => inside(p, q));
+    const o = !own && M.ground.others.find((x) => x.rings.some((q) => inside(p, q)));
+    if (o) {
+      push(); o.rings.forEach((q) => M.polys.push(q.map((v) => v.slice())));
+      (M.ground.adoptRings = M.ground.adoptRings || []).push([o.id, o.rings[0]]);
+      M.ground.others = M.ground.others.filter((x) => x !== o);
+      M.item.footprint = M.ground.others.flatMap((x) => x.rings);
+      draw(); info2("Nachbarfläche übernommen – sie wird beim Speichern mit dieser Fläche zusammengeführt");
+      return;
+    }
+  }
   if (eff() === "select") {                                    // double-click on an edge: insert a vertex
     const h = hitEdge(toImg(e)); if (h) { push(); M.polys[h.i].splice(h.j + 1, 0, h.c.map(r1)); M.sel = h.i; M.vsel = h.j + 1; draw(); }
     return;
@@ -1912,7 +1925,9 @@ async function openGroundEditor(fid, bg = "luftbild") {
   catch (e) { toast("Bild nicht verfügbar: " + e.message + (bg !== "s2" ? " – L wechselt zu Sentinel-2" : "")); if (bg !== "s2" && M.ground?.fid !== fid) return openGroundEditor(fid, "s2"); return; }
   M.ground = { fid, name: d.name, bg, res: d.res_m, quelle: d.quelle, monat: d.monat, ghost: d.ghost || [],
     title: [p.quellen?.osm_name || G_TXT[p.herkunft] || "", p.quellen?.adresse?.text].filter(Boolean).join(" · ") };
-  M.item = { name: d.name, id: fid, width: d.width, height: d.height, footprint: d.others || [] };
+  // neighbouring areas: the editor's yellow "footprint" (shown, snapped to); a double-click takes one into this outline
+  M.ground.others = d.others || []; M.ground.adoptRings = [];
+  M.item = { name: d.name, id: fid, width: d.width, height: d.height, footprint: M.ground.others.flatMap((o) => o.rings) };
   M.cls = { pv: d.polygons || [] }; M.layer = "pv"; M.polys = M.cls.pv; setLayerButtons();
   M.hist = []; M.cur = []; M.sel = -1; M.vsel = -1; M.dirty = false; M.corners = []; M.typo = null; M.typoKey = null;
   M.ghost = M.showGhost && M.ground.ghost.length ? M.ground.ghost : null;
@@ -1940,13 +1955,17 @@ async function saveGround() {
   if (M.cur.length >= 3) closePoly();
   const fid = M.ground.fid;
   let r;
-  try { r = await api(`/api/ground/${encodeURIComponent(fid)}/editor`, { json: { name: M.ground.name, polygons: pvPolys() } }); }
+  // only neighbours whose outline is still part of the drawing (an undo may have taken it back out)
+  const mid = (q) => q.reduce((a, [x, y]) => [a[0] + x / q.length, a[1] + y / q.length], [0, 0]);
+  const adopt = (M.ground.adoptRings || []).filter(([, q]) => pvPolys().some((p) => inside(mid(q), p))).map(([id]) => id);
+  try { r = await api(`/api/ground/${encodeURIComponent(fid)}/editor`, { json: { name: M.ground.name, polygons: pvPolys(), adopt: [...new Set(adopt)] } }); }
   catch (e) { info2(`<span style="color:#ff8a8a">${esc(e.message)}</span>`); return; }
   toast(`Umriss gespeichert: ${fmt(r.kept_m2 / 1e4, 1)} ha` + (r.phase_id ? ` + Bauabschnitt ${fmt(r.phase_m2 / 1e4, 1)} ha` : "") +
+    (r.merged ? ` · ${r.merged} Nachbarfläche${r.merged > 1 ? "n" : ""} zusammengeführt` : "") +
     (r.cut_m2 > 0 ? ` (${fmt(r.cut_m2 / 1e4, 1)} ha an Nachbarflächen abgeschnitten)` : ""));
   closeGroundEditor(false);
   await loadGround(false, true);
-  openGroundDock(fid, true);
+  openGroundDock(r.id || fid, true);
 }
 const edBase = () => M.ground ? `/api/ground/editor/${encodeURIComponent(M.ground.name)}` : `/api/datasets/${M.ds}/items/${encodeURIComponent(M.item.name)}`;
 document.addEventListener("keydown", (e) => {
