@@ -145,7 +145,12 @@ function groundDockHtml(p) {
   const fine = q.feinpruefung;
   const blind = S.gBlind;
   return `<div class="gd-head"><div><b>${esc(q.osm_name || (G_TXT[p.herkunft] || p.herkunft) + " · " + fmt(p.flaeche_zaun_m2 / 1e4, 1) + " ha")}</b>` +
-      ` <span class="muted">${esc(p.id)}</span></div><button class="gd-x" title="Schließen (Esc)">✕</button></div>` +
+      ` <span class="muted">${esc(p.id)}</span>${q.bauabschnitt_von ? ` <span class="gbadge warn">Bauabschnitt von ${esc(q.bauabschnitt_von)}</span>` : ""}</div>` +
+      `<div class="gd-geo">${q.erweiterung && !blind ? `<span class="muted">Vorschlag: ${fmt(q.erweiterung.ha_alt, 1)} → <b>${fmt(q.erweiterung.ha_neu, 1)} ha</b></span>` +
+        `<button class="gbtn ok" data-geo="take" title="Vorschlag übernehmen (U)">⤢ Erweiterung übernehmen <kbd>U</kbd></button>` : ""}` +
+        `<button class="gbtn" data-geo="edit" title="Umriss von Hand anpassen (V)">✎ Umriss bearbeiten <kbd>V</kbd></button>` +
+        `<button class="gbtn ok hidden" data-geo="save" title="Umriss speichern">💾 Speichern</button></div>` +
+      `<button class="gd-x" title="Schließen (Esc)">✕</button></div>` +
     `<div class="gd-row"><div class="gd-info">` +
     `<div class="gtiles">` +
       gTile("⚡", "Leistung (DC)", blind ? "·" : kwp, blind ? "" : meth + (q.leistung_unplausibel != null ?
@@ -189,6 +194,11 @@ function openGroundDock(id, fit) {
   groundLayer.eachLayer((x) => x.setStyle?.({ weight: x === l ? 4 : 2 }));
   if (fit) map.fitBounds(l.getBounds(), { maxZoom: 17, paddingTopLeft: [40, 40], paddingBottomRight: [40, dock.offsetHeight + 40] });
   dock.querySelector(".gd-x").onclick = closeGroundDock;
+  // extension proposal (extend.py) dashed green on the map; take it, or edit the outline and save
+  groundGeoClear();
+  const prop = p.quellen?.erweiterung?.geojson;
+  if (prop && !S.gBlind) S.gProp = L.geoJSON(prop, { style: { color: "#16a34a", weight: 2, dashArray: "6 4", fillOpacity: 0.08 }, interactive: false }).addTo(map);
+  dock.querySelectorAll("[data-geo]").forEach((b) => b.onclick = () => groundGeo(id, b.dataset.geo));
   dock.querySelectorAll(".g-review [data-act]").forEach((el) => {
     const act = el.dataset.act;
     el.onclick = () => groundReview(id, act, el.dataset.typ ? { typ: el.dataset.typ } : el.dataset.reason ? { reason: el.dataset.reason } : {});
@@ -199,7 +209,38 @@ function togglePanel(force) {
   document.body.classList.toggle("panel-off", on);
   setTimeout(() => map.invalidateSize(), 220);
 }
+function groundGeoClear() {
+  if (S.gProp) { map.removeLayer(S.gProp); S.gProp = null; }
+  if (S.gEdit) { S.gEdit.editing?.disable(); map.removeLayer(S.gEdit); S.gEdit = null; }
+}
+async function groundGeo(id, act) {
+  const l = groundLayer.getLayers().find((x) => x.feature.properties.id === id);
+  const prop = l?.feature.properties.quellen?.erweiterung?.geojson || null;
+  const send = async (geometry, quelle) => {
+    let r;
+    try { r = await api(`/api/ground/${encodeURIComponent(id)}/geometry`, { json: { geometry, quelle, vorschlag: prop } }); }
+    catch (e) { toast("Fehler: " + e.message); return; }
+    toast(`Umriss gespeichert: ${fmt(r.kept_m2 / 1e4, 1)} ha` + (r.phase_id ? ` + Bauabschnitt ${fmt(r.phase_m2 / 1e4, 1)} ha` : "") +
+      (r.cut_m2 > 0 ? ` (${fmt(r.cut_m2 / 1e4, 1)} ha an anderen Flächen abgeschnitten)` : ""));
+    groundGeoClear();
+    await loadGround(false, true);
+    openGroundDock(id, false);
+  };
+  if (act === "take" && prop) return send(prop, "vorschlag");
+  if (act === "edit") {
+    groundGeoClear();
+    const src = prop || l?.feature.geometry;
+    if (!src) return;
+    const g = L.geoJSON(src).getLayers()[0];
+    S.gEdit = L.polygon(g.getLatLngs(), { color: "#16a34a", weight: 3 }).addTo(map);
+    S.gEdit.editing.enable();
+    $("#g-dock [data-geo=save]")?.classList.remove("hidden");
+    toast("Ecken ziehen; Zwischenpunkte fügen Ecken hinzu. Danach „Speichern“.");
+  }
+  if (act === "save" && S.gEdit) return send(S.gEdit.toGeoJSON().geometry, "hand");
+}
 function closeGroundDock() {
+  groundGeoClear();
   $("#g-dock").classList.add("hidden");
   S.gOpen = null;
   groundLayer.eachLayer((x) => x.setStyle?.({ weight: 2 }));
@@ -297,6 +338,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "n" || e.key === "N") groundNext();
   if (e.key === "Escape" && S.gOpen) { closeGroundDock(); return; }
   if (e.key === "[") { togglePanel(); return; }
+  if (S.gOpen && (e.key === "u" || e.key === "U") && !e.metaKey && !e.ctrlKey) { e.preventDefault(); $("#g-dock [data-geo=take]")?.click(); return; }
+  if (S.gOpen && (e.key === "v" || e.key === "V") && !e.metaKey && !e.ctrlKey) { e.preventDefault(); $("#g-dock [data-geo=edit]")?.click(); return; }
   if (!S.gOpen) return;                                  // keys for the open area: 1–5 confirm with type, Enter confirm without type
   const typ = Object.keys(G_KEYS).find((k) => G_KEYS[k] === e.key);
   const reason = G_REASON_BTN.find((r) => r[3] === e.key.toUpperCase());

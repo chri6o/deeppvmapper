@@ -35,6 +35,8 @@ def lane(job) -> str:
         return "cpu"
     if job.kind == "ground_fine" and job.params.get("step") in ("dates", "chips"):
         return "net"
+    if job.kind == "ground_extend":                 # small windows per area, alongside the long scans (20.12.2026)
+        return "net"
     return "gpu"
 
 
@@ -633,6 +635,22 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
             except ValueError as e:
                 raise HTTPException(400, str(e))
 
+    @app.post("/api/ground/{fid}/geometry")
+    def ground_geometry(fid: str, body: dict = Body(...)):
+        """new outline from the review dock (proposal taken or corrected): cut at other areas, added part as its own
+        construction phase, saved as a training example for the extension model (extend.py)"""
+        from shapely.geometry import shape
+        from ..ground import extend as gext
+        with _gcon() as con:
+            try:
+                prop = body.get("vorschlag")
+                return gext.apply_geometry(con, fid, shape(body["geometry"]), shape(prop) if prop else None,
+                                           "vorschlag" if body.get("quelle") == "vorschlag" else "hand")
+            except KeyError:
+                raise HTTPException(404, "Fläche nicht gefunden")
+            except (ValueError, TypeError) as e:
+                raise HTTPException(400, str(e))
+
     @app.get("/api/roofshape/models")
     def roofshape_models():
         from .. import roofshape
@@ -1070,7 +1088,7 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
     def create_job(body: dict = Body(...)):
         kind = body.get("kind")
         params = body.get("params") or {}
-        if kind not in ("buildings", "area", "train", "ai_masks", "sync", "roofshape", "ground_inventory", "ground_scan", "ground_capacity", "ground_register", "ground_history", "ground_rerank", "ground_fine", "ground_grw", "ground_coarse_model", "ground_chain_eval", "ground_history_q", "ground_ortho", "history_eval", "nir_eval", "shape_eval"):
+        if kind not in ("buildings", "area", "train", "ai_masks", "sync", "roofshape", "ground_inventory", "ground_scan", "ground_capacity", "ground_register", "ground_history", "ground_rerank", "ground_fine", "ground_grw", "ground_coarse_model", "ground_chain_eval", "ground_history_q", "ground_ortho", "ground_extend", "history_eval", "nir_eval", "shape_eval"):
             raise HTTPException(400, "unknown job kind")
         if kind == "buildings" and not params.get("input"):
             raise HTTPException(400, "Keine Gebäudedatei gewählt")

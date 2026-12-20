@@ -572,3 +572,17 @@ Brandenburg zuerst, Methode im Modell verankert: jede Quelle aus `sources.yml`);
 - **Flächen erweitern (Christoph):** Ziel automatisch; Modell so erweitern, dass es trainiert werden kann – Vorschlag „auf Modulfeld erweitern“ aus
   Luftbild und Sentinel-2, Ecken von Hand korrigierbar; jede Korrektur wird Trainingsbeispiel. Später gebaute Erweiterungen werden **eigene
   Bauabschnitte** (an anderen Flächen abgeschnitten, eigenes Bauquartal, eigene Leistung) – keine Doppelzählung.
+
+### Flächen erweitern – umgesetzt (20.12.2026)
+
+`pvmapper/ground/extend.py`, Auftrag `ground_extend` (Netz-Spur, läuft neben den Suchläufen):
+- Je Fläche ein Fenster von mindestens 2,4 km; je 10-m-Pixel Eurac, EarthPV-Wahrscheinlichkeit, eigenes Modell (relativ zur Schwelle), NDVI, Blau,
+  SWIR und Abstand zur Fläche; zwischengespeichert in `<ground>/extend/<fid>.npz`.
+- Vorschlag: ohne trainiertes Modell die Regel „mindestens eines der drei Modelle (EarthPV ab 0,15, eigenes Modell ab der halben Schwelle)“, nur mit der
+  Fläche verbundene Pixel bis 300 m, Löcher geschlossen → `quellen.erweiterung` (GeoJSON, ha vorher/nachher).
+- Prüfdialog: Vorschlag grün gestrichelt auf der Karte; „Erweiterung übernehmen“ (U) oder „Umriss bearbeiten“ (V, Ecken ziehen) und „Speichern“.
+- Speichern (`POST /api/ground/{id}/geometry`, `extend.apply_geometry`): neuer Umriss wird an allen anderen Flächen abgeschnitten; der Teil der alten
+  Fläche bleibt die Fläche, der hinzugekommene Teil (ab 0,2 ha) wird eigener **Bauabschnitt** `<id>-a<n>` (`quellen.bauabschnitt_von`) mit eigenem
+  Bauquartal (Rückschau) und eigener Leistung – nichts doppelt gezählt. Jede Speicherung landet in `ground_extend_label`.
+- Training (`step: train`): Pixel in der gespeicherten Fläche 1, außerhalb bis 300 m 0; Gradient Boosting, Schwelle nach F1 auf einem Fünftel der
+  Flächen; ab 10 korrigierten Flächen ersetzt das Modell die Regel.

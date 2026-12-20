@@ -277,3 +277,7 @@ body.panel-off #panel-toggle { transform: scaleX(-1); border-radius: 6px 0 0 6px
 #g-dock .gd-foot .gbtn .gi { margin-right: 2px; }
 #g-dock .gd-foot .ggroup { padding: 3px 5px; margin: 3px 0; }
 #g-dock .gd-foot .gstate { margin: 0; }
+#g-dock .gd-head { gap: 12px; }
+#g-dock .gd-geo { display: flex; gap: 6px; align-items: center; margin-left: auto; font-size: 12px; }
+#g-dock .gd-geo .gbtn { font-size: 12px; padding: 2px 6px; }
+#g-dock .gd-geo .hidden { display: none; }

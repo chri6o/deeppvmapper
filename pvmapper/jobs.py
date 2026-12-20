@@ -167,6 +167,8 @@ def runner(kind: str):
         from .ground.history_q import run
     elif kind == "ground_ortho":
         from .ground.ortho import run
+    elif kind == "ground_extend":
+        from .ground.extend import run
     elif kind == "history_eval":
         from .history_eval import run
     elif kind == "nir_eval":

@@ -1895,3 +1895,61 @@ def test_ortho_measure_with_fake_detector():
     poly = sq(17.0, 52.0, 400)
     m = ortho.measure(Det(), Src(), poly, ortho.windows(poly, "f", 4, 60), 0.5)
     assert m["fenster"] >= 1 and m["anteil"] == pytest.approx(0.5, abs=0.05)
+
+
+def test_extend_proposal_rule_and_polygon():
+    import rasterio
+    from pvmapper.ground import extend
+    h = w = 60
+    inside = np.zeros((h, w), bool); inside[25:35, 25:35] = True
+    F = np.zeros((7, h, w), np.float32)
+    F[1, 20:40, 22:45] = 0.4                                        # EarthPV sees the whole field
+    F[1, 2:6, 2:6] = 0.9                                            # an unconnected field elsewhere
+    F[-1] = extend.signed_distance(inside)
+    mk = extend.propose_mask(F, inside)
+    assert mk[20:40, 22:45].all() and not mk[2:6, 2:6].any()
+    g = dict(crs=rasterio.crs.CRS.from_epsg(32633), transform=rasterio.Affine(10, 0, 400000, 0, -10, 5800000), width=w, height=h)
+    poly = extend.mask_to_poly(mk, g)
+    assert poly is not None and 300 * 10 * 10 * 0.9 < extend._area(poly) < 600 * 100
+
+
+def test_extend_apply_geometry_cuts_and_phases(con, tmp_path):
+    from pvmapper.ground import extend
+    from shapely.geometry import box
+    store.upsert(con, [_row("ff-de-s2-e1", land="DE", region="bb", herkunft="suche", geom_zaun=box(13.0, 52.3, 13.003, 52.302)),
+                       _row("ff-de-osm-wn", land="DE", region="bb", herkunft="bestand_osm", geom_zaun=box(13.005, 52.3, 13.008, 52.302))])
+    new = box(12.999, 52.3, 13.006, 52.302)                          # grows west and east, into the neighbour
+    r = extend.apply_geometry(con, "ff-de-s2-e1", new, None, "hand")
+    assert r["phase_id"] == "ff-de-s2-e1-a1" and r["cut_m2"] > 0
+    rows = dict(con.execute("SELECT id, flaeche_zaun_m2 FROM freiflaeche").fetchall())
+    assert rows["ff-de-osm-wn"] and rows["ff-de-s2-e1-a1"] > 0
+    ov = con.execute("""SELECT count(*) FROM freiflaeche a JOIN freiflaeche b ON a.id < b.id
+                        AND ST_Area(ST_Intersection(a.geom_zaun, b.geom_zaun)::geography) > 1""").fetchone()[0]
+    assert ov == 0                                                    # nothing counted twice
+    q = con.execute("SELECT quellen FROM freiflaeche WHERE id = 'ff-de-s2-e1-a1'").fetchone()[0]
+    assert q["bauabschnitt_von"] == "ff-de-s2-e1"
+    assert con.execute("SELECT count(*) FROM ground_extend_label").fetchone()[0] == 1
+    with pytest.raises(ValueError):
+        extend.apply_geometry(con, "ff-de-s2-e1", box(14.0, 52.0, 14.001, 52.001))
+
+
+def test_extend_train_from_labels(con, tmp_path):
+    import rasterio
+    from pvmapper.ground import extend
+    cfg = {"ground_dir": str(tmp_path)}
+    extend.schema(con)
+    rng = np.random.default_rng(0)
+    for k in range(12):
+        fid = f"ff-de-s2-t{k}"
+        h = w = 40
+        g = dict(crs=rasterio.crs.CRS.from_epsg(32633), transform=rasterio.Affine(10, 0, 400000 + k * 1000, 0, -10, 5800000), width=w, height=h)
+        final = np.zeros((h, w), bool); final[10:30, 10:30] = True
+        inside = np.zeros((h, w), bool); inside[15:25, 15:25] = True
+        F = np.zeros((7, h, w), np.float32)
+        F[1] = np.where(final, 0.35, 0.05) + rng.normal(0, 0.02, (h, w))
+        F[-1] = extend.signed_distance(inside)
+        extend.save_features(cfg, fid, g, F, inside)
+        poly = extend.mask_to_poly(final, g)
+        con.execute("INSERT INTO ground_extend_label (fid, geom_neu) VALUES (%s, ST_Multi(ST_GeomFromWKB(%s, 4326)))", [fid, poly.wkb])
+    m = extend.train(cfg, con, print)
+    assert m and m["f1_test"] > 0.9 and extend.load_model(cfg)["flaechen"] == 12
