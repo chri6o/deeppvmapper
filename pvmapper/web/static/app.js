@@ -1969,9 +1969,15 @@ async function saveGround() {
   await loadGround(false, true);
   const id = r.id || fid;
   if (groundLayer.getLayers().some((x) => x.feature.properties.id === id)) openGroundDock(id, true);
-  else {                                                     // the area left the current selection (e.g. now confirmed)
+  else {                                                     // the area left the current selection (e.g. now confirmed): keep it in view
     S.gLast = id;
-    toast(`Umriss gespeichert. Die Fläche ist jetzt „${esc(G_STATUS[r.pruefstatus] || r.pruefstatus || "geändert")}“ und steht nicht mehr in dieser Auswahl.`);
+    try {
+      const fc = await api(`/api/ground/features?${new URLSearchParams({ region: $("#g-region").value, pruefstatus: r.pruefstatus || "" })}`);
+      const f = fc.features.find((x) => x.properties.id === id || x.id === id);
+      if (f) { groundLayer.addData(f); openGroundDock(id, true); }
+    } catch (e) { /* the toast below still explains */ }
+    toast(`Umriss gespeichert. Die Fläche ist jetzt „${esc(G_STATUS[r.pruefstatus] || r.pruefstatus || "geändert")}“ (Status einer zusammengeführten Fläche) – ` +
+      `sie bleibt hier sichtbar, steht aber nicht mehr in der Auswahl „${esc($("#g-status").selectedOptions[0]?.textContent || "")}“.`, 14000);
   }
 }
 const edBase = () => M.ground ? `/api/ground/editor/${encodeURIComponent(M.ground.name)}` : `/api/datasets/${M.ds}/items/${encodeURIComponent(M.item.name)}`;
