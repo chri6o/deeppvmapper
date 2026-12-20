@@ -558,3 +558,17 @@ Brandenburg zuerst, Methode im Modell verankert: jede Quelle aus `sources.yml`);
   Luftbild: Methode `s2_kalibriert`. Ohne Gruppe: Zaundichte geteilt durch das Flächenverhältnis Sentinel-2 : OSM-Zaun des Landes (aus den
   zusammengeführten Doppelten), sonst der bisherige Faktor.
 - Plausibilitätsgrenze: 0,2–2,0 MWp/ha; außerhalb `quellen.leistung_unplausibel`, gezählt, aber nicht in den MW-Summen; im Prüfdialog markiert.
+
+### Prüfung der Luftbild-Modulfläche und weitere Entscheidungen (20.12.2026)
+
+- Test Brandenburg (60 größte Flächen, gegen MaStR): dunkle Module werden sauber erkannt; daraus +31 % zu hoch, Streuung nach Korrektur ±15 %
+  (Zaunfläche × Dichte: ±25 %). Graue, helle und Dünnschicht-Module (2010–2012, in Polen helle Module im GUGiK-Bild) erkennt das Dachmodell kaum.
+  13 von 60 Luftbildern in Brandenburg zeigen noch Acker (älter als die Anlage). Modulfläche wirkt erst mit `ground_ortho_use` auf die Leistung.
+- Ohne Antwort von Christoph angenommen: Korrekturfaktor 0,76 als Start mit Nachkalibrierung je Land gegen Register (DE: MaStR); unbekanntes
+  Luftbilddatum: keine Module und laut Rückschau nach 2022 gebaut → „Luftbild älter“; graue Module: Belegungsgrad aus dem Reihenmuster (farbunabhängig),
+  Modell als Gegenprobe.
+- Prüfdialog (Christoph): breit statt hoch, ohne Scrollen – Kacheln, Bilder und Knöpfe nebeneinander am unteren Kartenrand; linke Liste einklappbar
+  (Taste „[“).
+- **Flächen erweitern (Christoph):** Ziel automatisch; Modell so erweitern, dass es trainiert werden kann – Vorschlag „auf Modulfeld erweitern“ aus
+  Luftbild und Sentinel-2, Ecken von Hand korrigierbar; jede Korrektur wird Trainingsbeispiel. Später gebaute Erweiterungen werden **eigene
+  Bauabschnitte** (an anderen Flächen abgeschnitten, eigenes Bauquartal, eigene Leistung) – keine Doppelzählung.
