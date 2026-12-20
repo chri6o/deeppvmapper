@@ -276,6 +276,8 @@ def run(job, cfg: dict):
     con.execute("""UPDATE freiflaeche SET flaeche_module_m2 = NULL, quellen = quellen - 'luftbild_modul'
                    WHERE quellen ? 'luftbild_modul' AND NOT quellen->'luftbild_modul' ? 'modul_m2'
                      AND (quellen->'luftbild_modul'->>'genutzt')::boolean AND geom_module IS NULL""")
+    if p.get("debug_dir"):
+        os.makedirs(p["debug_dir"], exist_ok=True)
     if "measure" in steps:
         det = runtime.detector(cfg)
         res = det.p.resolution_m
