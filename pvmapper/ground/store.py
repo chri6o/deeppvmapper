@@ -138,6 +138,44 @@ TYPES = ("fest_sued", "fest_ost_west", "tracker", "agri_vertikal", "floating", "
 REASONS = ("keine_pv", "acker", "wiese", "brache", "see", "gewaechshaus", "baustelle", "dach", "doppelt", "sonstiges")
 
 
+RANK_SQL = ("CASE pruefstatus WHEN 'manuell_geprueft' THEN 3 WHEN 'gegenprobe_bestaetigt' THEN 2 ELSE 1 END")
+
+
+def dedupe(con, region: str, share: float = 0.3, log=print) -> int:
+    """overlapping areas of one region (intersection > `share` of the smaller): one stays (Christoph, 20.12.2026: 86 such pairs in
+    Brandenburg, mostly review rows of the chain beside the rows of the scan). A known plant (OSM/TZ-SAM fence) beats a search
+    polygon, otherwise the larger area; the survivor takes the better review status. The other: 'verworfen', reason 'doppelt:<id>'."""
+    pairs = con.execute(f"""
+      SELECT a.id, b.id, a.herkunft, b.herkunft, ST_Area(a.geom_zaun::geography), ST_Area(b.geom_zaun::geography),
+             {RANK_SQL.replace('pruefstatus', 'a.pruefstatus')}, {RANK_SQL.replace('pruefstatus', 'b.pruefstatus')}
+      FROM freiflaeche a JOIN freiflaeche b ON a.id < b.id AND a.region = b.region AND a.geom_zaun && b.geom_zaun
+        AND ST_Intersects(a.geom_zaun, b.geom_zaun)
+        AND ST_Area(ST_Intersection(a.geom_zaun, b.geom_zaun)::geography)
+            > %s * LEAST(ST_Area(a.geom_zaun::geography), ST_Area(b.geom_zaun::geography))
+      WHERE a.region = %s AND a.pruefstatus <> 'verworfen' AND b.pruefstatus <> 'verworfen'
+      ORDER BY 1, 2""", [share, region]).fetchall()
+    gone, n = set(), 0
+    for a, b, ha, hb, aa, ab, ra, rb in pairs:
+        if a in gone or b in gone:
+            continue
+        ka = (ha != "suche", aa)
+        kb = (hb != "suche", ab)
+        keep, drop, rk, rd = (a, b, ra, rb) if ka >= kb else (b, a, rb, ra)
+        if rd > rk:                                         # the survivor takes over the better review status
+            st = con.execute("SELECT pruefstatus FROM freiflaeche WHERE id = %s", [drop]).fetchone()[0]
+            con.execute("""UPDATE freiflaeche SET pruefstatus = %s, verwurf_grund = NULL, updated_at = now(),
+                             historie = historie || %s::jsonb WHERE id = %s""",
+                        [st, json.dumps([{"aktion": "uebernommen", "von": "doppelt", "neu": {"pruefstatus": st}, "notiz": drop}]), keep])
+        con.execute("""UPDATE freiflaeche SET pruefstatus = 'verworfen', verwurf_grund = %s, updated_at = now(),
+                         historie = historie || %s::jsonb WHERE id = %s""",
+                    [f"doppelt:{keep}"[:200], json.dumps([{"aktion": "discard", "von": "doppelt", "notiz": keep}]), drop])
+        gone.add(drop)
+        n += 1
+    if n:
+        log(f"{n} doppelte Flächen zusammengeführt (Überdeckung > {share:.0%} der kleineren)")
+    return n
+
+
 def review(con, fid: str, action: str, reason: str | None = None, typ: str | None = None, note: str | None = None) -> dict:
     """decision by hand: confirm (typ) | discard (reason) | type (typ) | no_image (set aside: imagery missing) | reset → back to
     'kandidat'. Logged in `historie`."""

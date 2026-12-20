@@ -503,3 +503,18 @@ Entscheidungen Christoph:
 - **Beide Daten:** `bau_quartal` = sichtbar ab (Satellit), `inbetrieb_quartal` = sichtbar ab + Versatz (Median aus der Kreuzvalidierung gegen das MaStR).
   Die Zubaukurve nutzt die Inbetriebnahme, der Anlagendialog zeigt beide.
 - Die Quartalsreihen bleiben je Teil erhalten, wenn sich die Gruppen nur teilweise ändern (neue Anlagen lösen kein vollständiges Neulesen mehr aus).
+
+### Ergebnisse 20.12.2026 morgens, Doppelte und MaStR-Zuordnung
+
+- Rückschau (BB + Wielkopolskie gemeinsam): vor 2020 zu 93 % erkannt (446/481); ab 2020 mit Versatz 1 Quartal (Median, sichtbar → Inbetriebnahme)
+  63 % ±1 Quartal, 80 % ±2. Wielkopolskie: 1.371 Anlagen mit Quartal, 90 vor 2020, Höhepunkt 2023 (424).
+- Brandenburg MW je Inbetriebnahmejahr (Satellit/MaStR): 2024 906/989, 2026 1.403/1.480 – der aktuelle Rand passt. Summe 10,0 gegen 7,6 GW;
+  auf zugeordneten Anlagen 6,4 gegen 6,0 GW (+7 %): der Überschuss kommt aus Flächen ohne MaStR-Einheit.
+- **Doppelte (Entscheidung Christoph: zusammenführen):** 86 Paare in BB, 32 in Wielkopolskie, meist Prüfzeilen der Kette (`ff-de-kette-…`)
+  neben Zeilen der Suche. `store.dedupe`: Überdeckung > 30 % der kleineren Fläche → eine bleibt (Bestandszaun vor Suchpolygon, sonst die größere),
+  sie übernimmt den besseren Prüfstatus; die andere „verworfen“, Grund `doppelt:<id>`. Läuft in jeder Grobsuche und im Leistungsauftrag.
+- **MaStR-Zuordnung (Entscheidung: untersuchen):** 550 nicht zugeordnete Einheiten (1.554 MW): 24 MW ohne Koordinate, 348 MW neben mehreren Flächen
+  ≤ 100 m, 428 MW mit Fläche in 100–300 m, 148 MW in 300–1000 m, 605 MW ohne Fläche im Umkreis von 1 km (nicht gefunden). Neue Regel: Punkt in genau
+  einer Fläche, sonst die nächste Fläche ≤ 300 m, wenn die zweitnächste mindestens 100 m weiter liegt.
+  Offen: 68 von Hand bestätigte Funde (524 MW) liegen > 1 km von jeder MaStR-Freiflächeneinheit – prüfen, ob sie im MaStR unter einer anderen Lage
+  (z. B. „bauliche Anlagen (sonstige)“, Gewässer) oder ohne passende Koordinate stehen.

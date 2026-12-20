@@ -181,6 +181,7 @@ def run(job, cfg: dict):
     key = job.params.get("region") or cfg.get("ground_pilot") or "pl-wielkopolskie"
     con = store.connect(cfg)
     store.migrate(con)
+    store.dedupe(con, key, log=job.log)
     res = apply(con, key, cfg, job.log)
     job.counters.update({"anlagen": res["anlagen"], "gegencheck": len(res["vergleich"])})
     with open(os.path.join(job.dir, "gegencheck.json"), "w") as f:

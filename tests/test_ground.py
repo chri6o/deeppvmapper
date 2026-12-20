@@ -1790,3 +1790,32 @@ def test_run_groups_keeps_unchanged_groups(tmp_path, monkeypatch):
     assert calls[2:] == [["c"]]                                   # a and b kept, only c read
     hl.run_groups(J(), {}, [g1], str(tmp_path), "2018-01-01", "2026-10-01", "quartal", 4)
     assert calls[3:] == [["a"]]                                   # another start: afresh
+
+
+def test_dedupe_overlapping_areas(con):
+    g = sq(13.0, 52.3, 200)
+    store.upsert(con, [_row("ff-de-osm-w9", land="DE", region="bb", herkunft="bestand_osm", geom_zaun=sq(13.0, 52.3, 300)),
+                       _row("ff-de-kette-1", land="DE", region="bb", herkunft="suche", geom_zaun=g),
+                       _row("ff-de-s2-1", land="DE", region="bb", herkunft="suche", geom_zaun=sq(13.0003, 52.3, 200)),
+                       _row("ff-de-s2-2", land="DE", region="bb", herkunft="suche", geom_zaun=sq(13.2, 52.3, 200))])
+    store.review(con, "ff-de-kette-1", "confirm")
+    assert store.dedupe(con, "bb") == 2
+    st = dict(con.execute("SELECT id, pruefstatus || coalesce(':' || verwurf_grund, '') FROM freiflaeche").fetchall())
+    assert st["ff-de-osm-w9"] == "manuell_geprueft"                 # the fence stays and takes the hand confirmation
+    assert st["ff-de-kette-1"] == "verworfen:doppelt:ff-de-osm-w9" and st["ff-de-s2-1"].startswith("verworfen:doppelt:")
+    assert st["ff-de-s2-2"] == "kandidat"
+    assert store.dedupe(con, "bb") == 0
+
+
+def test_mastr_match_nearest_with_gap(con):
+    a, b = sq(13.0, 52.3, 200), sq(13.0, 52.31, 200)        # two fences ~1.1 km apart
+    store.upsert(con, [_row("ff-de-osm-wa", land="DE", region="bb", geom_zaun=a),
+                       _row("ff-de-osm-wb", land="DE", region="bb", geom_zaun=b),
+                       _row("ff-de-osm-wc", land="DE", region="bb", geom_zaun=sq(13.0045, 52.31, 200))])
+    ca, cb = a.centroid, b.centroid
+    units = [{"unit_id": "SEEnear", "brutto_kw": 1000, "lonlat": (ca.x + 0.0035, ca.y), "geom_kind": "einheit"},   # ~170 m east of a
+             {"unit_id": "SEEmid", "brutto_kw": 1000, "lonlat": (cb.x + 0.00225, cb.y), "geom_kind": "einheit"}]   # between b and c
+    greg.save(con, "mastr", "bb", units)
+    greg.match_mastr(con, "bb")
+    m = dict(con.execute("SELECT unit_id, fid FROM ground_register_match").fetchall())
+    assert m == {"SEEnear": "ff-de-osm-wa"}                   # the unit between two fences stays unmatched

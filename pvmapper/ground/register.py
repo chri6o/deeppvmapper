@@ -183,19 +183,23 @@ def save(con, source: str, region: str, units: list[dict]) -> int:
     return len(units)
 
 
-def match_mastr(con, region: str, max_m: float = 100) -> dict:
-    """unit → fence: point inside a fence, or the only fence within `max_m`; units near several fences stay unmatched"""
+def match_mastr(con, region: str, max_m: float = 300, gap_m: float = 100) -> dict:
+    """unit → fence: the point inside exactly one fence; else the nearest fence within `max_m` if the next one is at least
+    `gap_m` farther (or there is no other). 20.12.2026: with 'only fence within 100 m' 550 units (1.55 GW) stayed unmatched in
+    Brandenburg – 428 MW at 100–300 m from a fence (MaStR coordinates beside the field) and 348 MW beside several fences."""
     con.execute("DELETE FROM ground_register_match WHERE source = 'mastr' AND unit_id IN "
                 "(SELECT unit_id FROM ground_register WHERE source = 'mastr' AND region = %s)", [region])
     con.execute("""
       INSERT INTO ground_register_match (source, unit_id, fid, dist_m)
-      SELECT 'mastr', r.unit_id, (array_agg(f.id ORDER BY d))[1], min(d)
-      FROM ground_register r
-      JOIN LATERAL (SELECT f.id, ST_Distance(f.geom_zaun::geography, r.geom::geography) d FROM freiflaeche f
-                    WHERE f.region = %s AND f.pruefstatus <> 'verworfen' AND ST_DWithin(f.geom_zaun::geography, r.geom::geography, %s)) f ON TRUE
-      WHERE r.source = 'mastr' AND r.region = %s AND r.geom IS NOT NULL
-      GROUP BY r.unit_id
-      HAVING count(*) = 1 OR min(d) = 0 AND count(*) FILTER (WHERE d = 0) = 1""", [region, max_m, region])
+      SELECT 'mastr', unit_id, ids[1], ds[1] FROM (
+        SELECT r.unit_id, array_agg(f.id ORDER BY f.d) ids, array_agg(f.d ORDER BY f.d) ds, count(*) FILTER (WHERE f.d = 0) inside
+        FROM ground_register r
+        JOIN LATERAL (SELECT f.id, ST_Distance(f.geom_zaun::geography, r.geom::geography) d FROM freiflaeche f
+                      WHERE f.region = %s AND f.pruefstatus <> 'verworfen' AND f.geom_zaun && ST_Expand(r.geom, 0.006)
+                        AND ST_DWithin(f.geom_zaun::geography, r.geom::geography, %s)) f ON TRUE
+        WHERE r.source = 'mastr' AND r.region = %s AND r.geom IS NOT NULL
+        GROUP BY r.unit_id) c
+      WHERE inside = 1 OR (inside = 0 AND (cardinality(ds) = 1 OR ds[2] - ds[1] >= %s))""", [region, max_m, region, gap_m])
     n = con.execute("SELECT count(*), count(DISTINCT fid) FROM ground_register_match m JOIN ground_register r USING (source, unit_id) "
                     "WHERE r.region = %s AND m.source = 'mastr'", [region]).fetchone()
     tot = con.execute("SELECT count(*) FROM ground_register WHERE source = 'mastr' AND region = %s AND geom IS NOT NULL", [region]).fetchone()[0]

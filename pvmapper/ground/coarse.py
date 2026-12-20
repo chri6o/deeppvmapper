@@ -484,6 +484,7 @@ def run(job, cfg: dict):
     recall(con, key, month, job.log)
     from . import capacity, history
     history.apply(con, key)                       # build dates from the Sentinel-2 history survive re-imports
+    store.dedupe(con, key, log=job.log)
     capacity.apply(con, key, cfg, job.log)
 
 
