@@ -13,8 +13,8 @@ first. Per plant:
    module pixels inside the area / area pixels, over all windows. Row direction from the structure tensor of the module mask:
    rows east–west → fixed south; rows north–south and dense → east–west; north–south and sparse → tracker.
 4. Use: share ≥ `min_share` and photo not older than the build ("visible from" quarter + 1, where both are known) →
-   flaeche_module_m2 = share × area; the capacity then comes from module area × efficiency of the build year (capacity.py,
-   method 'modulflaeche'). Otherwise the plant only gets the note why not (photo older, no modules seen, no source).
+   module area = share × area in quellen.luftbild_modul.modul_m2; with `ground_ortho_use` the capacity comes from module area ×
+   efficiency of the build year (capacity.py, method 'modulflaeche'). Otherwise the plant only gets the note why not (photo older, no modules seen, no source).
 5. `calib`: MWp per hectare of Sentinel-2 polygon from the plants with both (search finds with a module area), by country and
    build-year group, per region where ≥ 30 pairs → `<ground>/ortho_kalibrierung.json`; the capacity of finds without a usable
    photo uses it (method 's2_kalibriert'). Plus the area ratio Sentinel-2 polygon : OSM fence from the merged duplicates, as
@@ -115,8 +115,9 @@ def type_from(direction: float | None, share: float) -> str | None:
     return None
 
 
-def measure(det, src, poly, wins, res: float) -> dict:
-    """module share inside the polygon over the windows, row direction, type suggestion"""
+def measure(det, src, poly, wins, res: float, debug: str | None = None) -> dict:
+    """module share inside the polygon over the windows, row direction, type suggestion; `debug`: path prefix for an
+    overlay image of the first window (photo, area outline, modules in red)"""
     items, masks = [], []
     for i, w in enumerate(wins):
         win = geo.window_around(w, src.crs, res, 0, 64)
@@ -136,6 +137,14 @@ def measure(det, src, poly, wins, res: float) -> dict:
     out = det.run(items)
     mod = tot = 0
     dirs = []
+    if debug:
+        from PIL import Image
+        img = items[0][1].copy()
+        mk0 = out[items[0][0]].mask.astype(bool)
+        img[mk0] = (0.5 * img[mk0] + [127, 0, 0]).astype(np.uint8)
+        edge = masks[0] ^ np.roll(masks[0], 1, 0) | masks[0] ^ np.roll(masks[0], 1, 1)
+        img[edge] = [255, 255, 0]
+        Image.fromarray(img).resize((300, 300)).save(debug + ".jpg", quality=85)
     for (i, _), pm in zip(items, masks):
         mk = out[i].mask.astype(bool) & pm
         mod += int(mk.sum())
@@ -222,11 +231,10 @@ def run_calibration(con, cfg: dict, log=print) -> dict:
     t = typology.settings({})
     rows = []
     for fid, land, region, ha, mod, typ, bq, v20, bj, fs in con.execute("""
-        SELECT f.id, f.land, f.region, f.flaeche_zaun_m2 / 1e4, f.flaeche_module_m2, f.typ, q.bau_quartal, q.vor_2020,
-               f.baujahr_schaetzung, f.first_seen
+        SELECT f.id, f.land, f.region, f.flaeche_zaun_m2 / 1e4, (f.quellen->'luftbild_modul'->>'modul_m2')::float, f.typ,
+               q.bau_quartal, q.vor_2020, f.baujahr_schaetzung, f.first_seen
         FROM freiflaeche f LEFT JOIN ground_history_q q ON q.fid = f.id
-        WHERE f.herkunft = 'suche' AND f.pruefstatus <> 'verworfen' AND f.flaeche_module_m2 > 0
-          AND (f.quellen->'luftbild_modul'->>'genutzt')::boolean""").fetchall():
+        WHERE f.herkunft = 'suche' AND f.pruefstatus <> 'verworfen' AND (f.quellen->'luftbild_modul'->>'genutzt')::boolean""").fetchall():
         row = {"typ": typ, "flaeche_module_m2": mod, "bau_quartal": bq, "vor_2020": v20, "baujahr_schaetzung": bj, "first_seen": fs,
                "herkunft": "suche", "flaeche_zaun_m2": ha * 1e4}
         e = capacity.estimate(row, c, t)
@@ -264,6 +272,10 @@ def run(job, cfg: dict):
     store.migrate(con)
     history_q.schema(con)
     cat = runtime.catalog(cfg)
+    # first test run (20.12.2026) wrote the module area into flaeche_module_m2: back out, measure again
+    con.execute("""UPDATE freiflaeche SET flaeche_module_m2 = NULL, quellen = quellen - 'luftbild_modul'
+                   WHERE quellen ? 'luftbild_modul' AND NOT quellen->'luftbild_modul' ? 'modul_m2'
+                     AND (quellen->'luftbild_modul'->>'genutzt')::boolean AND geom_module IS NULL""")
     if "measure" in steps:
         det = runtime.detector(cfg)
         res = det.p.resolution_m
@@ -302,18 +314,15 @@ def run(job, cfg: dict):
                         if ok is False:
                             info = {"genutzt": False, "grund": "Luftbild älter als der Bau", "monat": month, "quelle": src.id}
                         else:
-                            m = measure(det, src, poly, windows(poly, fid, n), res)
+                            dbg = os.path.join(p["debug_dir"], fid) if p.get("debug_dir") else None
+                            m = measure(det, src, poly, windows(poly, fid, n), res, dbg)
                             share = m.get("anteil") or 0
                             use = m.get("fenster", 0) > 0 and share >= MIN_SHARE
-                            info = dict(m, genutzt=use, monat=month, quelle=src.id,
+                            info = dict(m, genutzt=use, monat=month, quelle=src.id, modul_m2=round(share * (area or 0)) if use else None,
                                         grund=None if use else ("keine Module im Luftbild" if m.get("fenster") else "Luftbild leer"))
-                            if use:
-                                con.execute("UPDATE freiflaeche SET flaeche_module_m2 = %s, updated_at = now() WHERE id = %s",
-                                            [round(share * (area or 0)), fid])
-                                if m.get("typ"):
-                                    con.execute("UPDATE freiflaeche SET typ = %s WHERE id = %s AND coalesce(typ, 'unbekannt') = 'unbekannt'",
-                                                [m["typ"], fid])
-                                used += 1
+                            # the module area goes into quellen only; capacity uses it once `ground_ortho_use` is on (after
+                            # the check against MaStR/OSM capacities, 20.12.2026)
+                            used += use
                 except Exception as e:                                  # noqa: BLE001 – the next plant
                     if type(e).__name__ in ("Cancelled", "JobCancelled"):
                         raise
