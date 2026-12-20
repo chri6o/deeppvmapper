@@ -636,3 +636,8 @@ Brandenburg zuerst, Methode im Modell verankert: jede Quelle aus `sources.yml`);
 der Fläche als Module erkennt (dunkle kristalline Module; Brandenburg ±15 % gegen MaStR). Darunter – helle, graue und Dünnschicht-Module – bleibt
 Zaunfläche × Dichte; diese Anlagen tragen `quellen.luftbild_modul.nachtrainieren`, die Liste für ein späteres Training liefert
 `ortho.training_candidates` (nur bestätigte oder bekannte Anlagen). Funde ohne brauchbares Luftbild: kalibrierte Dichte aus den gemessenen (`s2_kalibriert`).
+
+**Luftbild leer an Landesgrenzen (20.12.2026).** Im ersten Gesamtlauf Brandenburg kamen 271 Flächen ohne Bild zurück: Sie liegen außerhalb
+Brandenburgs (östlich der Oder in Polen, in Sachsen-Anhalt, Sachsen, Mecklenburg-Vorpommern) oder wurden über das Berliner Rechteck dem Berliner
+Dienst zugeordnet; der LGB- bzw. Berliner Dienst liefert dort nur leere Kacheln. `ortho.photo_sources` probiert jetzt alle Dienste, die den Punkt
+abdecken, der Reihe nach (Heimatland zuerst, GUGiK nur bei Bedarf und über die datierte Zeitreihe), bis einer ein Bild liefert.

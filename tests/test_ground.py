@@ -1897,6 +1897,27 @@ def test_ortho_measure_with_fake_detector():
     assert m["fenster"] >= 1 and m["anteil"] == pytest.approx(0.5, abs=0.05)
 
 
+def test_ortho_photo_sources_neighbour_fallback():
+    """a Brandenburg find across the Oder: LGB first, then GUGiK (looked up only when asked for) – 20.12.2026"""
+    from types import SimpleNamespace
+    from pvmapper.ground import ortho
+    calls = []
+    bb = SimpleNamespace(id="de-bb", country="DE", alt=[])
+    pl = SimpleNamespace(id="pl-gugik", country="PL", alt=[])
+    cat = SimpleNamespace(sources={"de-bb": bb, "pl-gugik": pl}, candidates=lambda x, y: [bb, pl])
+    fine = SimpleNamespace(newest_photo=lambda poly: calls.append(1) or ("2024-06", "std"),
+                           time_source=lambda kind: SimpleNamespace(id="pl-gugik-" + kind))
+    gen = ortho.photo_sources(sq(14.69, 52.5, 300), "DE", {}, cat, fine)
+    src, month = next(gen)
+    assert src.id == "de-bb" and month is None and not calls       # GUGiK not asked while LGB may have a picture
+    src, month = next(gen)
+    assert src.id == "pl-gugik-std" and month == "2024-06" and calls == [1]
+    assert list(gen) == []
+    # a Polish area: GUGiK first, the German service only after it
+    gen = ortho.photo_sources(sq(14.69, 52.5, 300), "PL", {"luftbild_monat": "2025-05", "luftbild_quelle": "std"}, cat, fine)
+    assert [s.id for s, _ in gen] == ["pl-gugik-std", "de-bb"]
+
+
 def test_extend_proposal_rule_and_polygon():
     import rasterio
     from pvmapper.ground import extend

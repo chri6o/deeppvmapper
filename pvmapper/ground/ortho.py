@@ -292,6 +292,33 @@ def training_candidates(con, region: str | None = None) -> list[dict]:
                    f.quellen->'luftbild_modul'->>'quelle' FROM freiflaeche f WHERE {' AND '.join(w)} ORDER BY f.flaeche_zaun_m2 DESC""", a).fetchall()]
 
 
+def photo_sources(poly, cc: str | None, q: dict, cat, fine):
+    """orthophoto services for an area, best first, as (source, month or None): the home country's service, then every
+    other service that covers the centre (an area near a border may lie in the neighbour's coverage). Poland goes through
+    GUGiK's dated time source; looked up lazily, only when the services before it had no picture."""
+    def pl():
+        month, kind = q.get("luftbild_monat"), q.get("luftbild_quelle")
+        if not month:
+            month, kind = fine.newest_photo(poly)
+        return (fine.time_source(kind or "std"), month) if month else None
+    if cc == "PL":
+        e = pl()
+        if e:
+            yield e
+    c = poly.centroid
+    alts = {a for x in cat.sources.values() for a in x.alt}
+    for s in cat.candidates(c.x, c.y):
+        if s.id in alts:
+            continue
+        if s.country == "PL":
+            if cc != "PL":
+                e = pl()
+                if e:
+                    yield e
+        else:
+            yield s, None
+
+
 # -- job ----------------------------------------------------------------------------------------------------------------
 
 def run(job, cfg: dict):
@@ -332,42 +359,37 @@ def run(job, cfg: dict):
                 q = q or {}
                 info: dict = {}
                 try:
-                    if cc == "PL":
-                        month, kind = q.get("luftbild_monat"), q.get("luftbild_quelle")
-                        if not month:
-                            month, kind = fine.newest_photo(poly)
-                        src = fine.time_source(kind or "std") if month else None
-                    else:
-                        c = poly.centroid
-                        alts = {a for x in cat.sources.values() for a in x.alt}
-                        cands = [s for s in cat.candidates(c.x, c.y) if s.id not in alts]
-                        src, month = (cands[0] if cands else None), None
-                    if src is None:
-                        info = {"genutzt": False, "grund": "kein Luftbild"}
-                    else:
+                    info = None
+                    for src, month in photo_sources(poly, cc, q, cat, fine):
                         ok = photo_ok(month, bq, bool(v20))
                         if ok is False:
-                            info = {"genutzt": False, "grund": "Luftbild älter als der Bau", "monat": month, "quelle": src.id}
-                        else:
-                            dbg = os.path.join(p["debug_dir"], fid) if p.get("debug_dir") else None
-                            m = measure(det, src, poly, windows(poly, fid, n), res, dbg)
-                            share = m.get("anteil") or 0
-                            use = m.get("fenster", 0) > 0 and share >= MIN_SHARE
-                            why = None
-                            if not use:
-                                why = "keine Module im Luftbild" if m.get("fenster") else "Luftbild leer"
-                                if m.get("fenster") and not month and bq and bq >= "2023-01":
-                                    why = "Luftbild vermutlich älter als der Bau"     # date unknown, built recently (Rückschau)
-                            info = dict(m, genutzt=use, monat=month, quelle=src.id, modul_m2=round(share * (area or 0)) if use else None,
-                                        grund=why)
-                            # photo shows the plant but the model sees few modules: light, grey or thin-film modules –
-                            # kept on the fence method and marked for a later training (Christoph, 20.12.2026)
-                            # (the training list takes only confirmed plants with a photo after the build: ortho.training_candidates)
-                            if m.get("fenster") and share < 0.2 and why != "Luftbild vermutlich älter als der Bau":
-                                info["nachtrainieren"] = True
-                            # the module area goes into quellen only; capacity uses it once `ground_ortho_use` is on (after
-                            # the check against MaStR/OSM capacities, 20.12.2026)
-                            used += use
+                            info = info or {"genutzt": False, "grund": "Luftbild älter als der Bau", "monat": month, "quelle": src.id}
+                            continue
+                        dbg = os.path.join(p["debug_dir"], fid) if p.get("debug_dir") else None
+                        m = measure(det, src, poly, windows(poly, fid, n), res, dbg)
+                        if not m.get("fenster"):
+                            # no picture here: the area lies outside this service (a Brandenburg find across the Oder or
+                            # in Saxony-Anhalt, 20.12.2026) – the next service that covers the point
+                            info = info or {"genutzt": False, "grund": "Luftbild leer", "fenster": 0, "quelle": src.id}
+                            continue
+                        share = m.get("anteil") or 0
+                        use = share >= MIN_SHARE
+                        why = None
+                        if not use:
+                            why = "keine Module im Luftbild"
+                            if not month and bq and bq >= "2023-01":
+                                why = "Luftbild vermutlich älter als der Bau"         # date unknown, built recently (Rückschau)
+                        info = dict(m, genutzt=use, monat=month, quelle=src.id, modul_m2=round(share * (area or 0)) if use else None,
+                                    grund=why)
+                        # photo shows the plant but the model sees few modules: light, grey or thin-film modules –
+                        # kept on the fence method and marked for a later training (Christoph, 20.12.2026)
+                        # (the training list takes only confirmed plants with a photo after the build: ortho.training_candidates)
+                        if share < 0.2 and why != "Luftbild vermutlich älter als der Bau":
+                            info["nachtrainieren"] = True
+                        used += use
+                        break
+                    if info is None:
+                        info = {"genutzt": False, "grund": "kein Luftbild"}
                 except Exception as e:                                  # noqa: BLE001 – the next plant
                     if type(e).__name__ in ("Cancelled", "JobCancelled"):
                         raise
