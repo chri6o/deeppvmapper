@@ -673,6 +673,61 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
                         [json.dumps(out), fid])
             return out
 
+    # -- outline editing in the training editor (ground/editor.py) ------------------------------------------------------
+    def _ged(name: str) -> tuple[str, str]:
+        from ..ground import editor as ged
+        d = ged.workdir(cfg())
+        name = os.path.basename(name)
+        if not os.path.exists(os.path.join(d, name + ".jpg")):
+            raise HTTPException(404, "Bild nicht vorbereitet")
+        return d, name
+
+    @app.get("/api/ground/{fid}/editor")
+    def ground_editor(fid: str, bg: str = "luftbild"):
+        from ..ground import editor as ged
+        with _gcon() as con:
+            try:
+                return ged.prepare(con, cfg(), fid, "s2" if bg == "s2" else "luftbild")
+            except KeyError:
+                raise HTTPException(404, "Fläche nicht gefunden")
+            except LookupError as e:
+                raise HTTPException(404, str(e))
+            except Exception as e:                               # noqa: BLE001 – imagery services fail now and then
+                raise HTTPException(502, f"Bild nicht abrufbar: {type(e).__name__}: {str(e)[:160]}")
+
+    @app.get("/api/ground/editor/{name}/image")
+    def ground_editor_image(name: str):
+        d, name = _ged(name)
+        return FileResponse(os.path.join(d, name + ".jpg"), media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/ground/editor/{name}/corners")
+    def ground_editor_corners(name: str):
+        d, name = _ged(name)
+        return {"points": annotate.corner_points(d, name)}
+
+    @app.get("/api/ground/editor/{name}/wandtol")
+    def ground_editor_wandtol(name: str):
+        d, name = _ged(name)
+        return {"tol": annotate.suggest_tolerance(d, name)}
+
+    @app.post("/api/ground/editor/{name}/outline")
+    def ground_editor_outline(name: str, body: dict = Body(...)):
+        d, name = _ged(name)
+        tol = body.get("tol", "auto")
+        return annotate.outline_at(d, name, float(body.get("x", 0)), float(body.get("y", 0)),
+                                   None if tol in (None, "auto") else float(tol), max_share=0.8)   # a module field may fill most of the image
+
+    @app.post("/api/ground/{fid}/editor")
+    def ground_editor_save(fid: str, body: dict = Body(...)):
+        from ..ground import editor as ged
+        with _gcon() as con:
+            try:
+                return ged.save(con, cfg(), fid, body["name"], body.get("polygons") or [])
+            except KeyError:
+                raise HTTPException(404, "Fläche oder Bild nicht gefunden")
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+
     @app.post("/api/ground/{fid}/geometry")
     def ground_geometry(fid: str, body: dict = Body(...)):
         """new outline from the review dock (proposal taken or corrected): cut at other areas, added part as its own

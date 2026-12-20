@@ -601,3 +601,13 @@ Brandenburg zuerst, Methode im Modell verankert: jede Quelle aus `sources.yml`);
 - Erkennungsergebnisse als kompakte Liste (eine Zeile je Befund: Icon, Bezeichnung, Wert, Detail mit Tooltip).
 - Adresse im Titel: OSM-Nominatim-Rückwärtssuche am Mittelpunkt (Ortsebene: PLZ Ort, Kreis, Land), einmal je Fläche, gespeichert in `quellen.adresse`;
   höchstens eine Anfrage je Sekunde.
+
+### Umriss im Trainings-Editor, Prüfdialog-Feinschliff (Christoph, 20.12.2026)
+
+- „Umriss bearbeiten“ (V, Leiste oben rechts) öffnet die Fläche im Editor der Trainingsansicht mit all seinen Werkzeugen: Zeiger (Ecken und Flächen ziehen,
+  Doppelklick auf Kante = neue Ecke, Entf), Hand, Lupe, Polygon, Rechteck, gedrehtes Rechteck, Umriss suchen mit Toleranz, Fang an Bildecken und
+  Nachbarflächen, Rückgängig, Vorschlag gestrichelt (O) und übernehmen (M). Hintergrund: neuestes amtliches Luftbild am Ort (Polen GUGiK mit
+  Aufnahmemonat) oder per „Luftbild ⇄ Sentinel-2“ (L) das klarste Sentinel-2-Bild der letzten 200 Tage. Nachbarflächen grau.
+  Enter speichert: an Nachbarflächen abgeschnitten, Hinzugekommenes eigener Bauabschnitt, Trainingsbeispiel (`ground/editor.py`, `/api/ground/{id}/editor`).
+- Prüfdialog: Linien-Icons statt Emoji, ruhigere Befundliste (Trennlinien, Tabellenziffern), Ort mit Pin im Titel, Bildunterschriften sichtbar,
+  Tastaturfokus sichtbar; alles ohne Scrollen bei 1600 × 960.

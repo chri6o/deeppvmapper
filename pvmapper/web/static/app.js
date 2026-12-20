@@ -83,7 +83,7 @@ const G_TXT = { bestand_osm: "OSM", bestand_tzsam: "TZ-SAM", suche: "neu gefunde
 const groundLayer = L.geoJSON(null, {
   style: (f) => f.properties.pruefstatus === "verworfen" ? { color: "#64748b", weight: 1, dashArray: "4 3", fillOpacity: .05 }
     : { color: G_COL[f.properties.herkunft] || "#64748b", weight: 2, fillOpacity: f.properties.herkunft === "suche" ? .3 : .12 },
-  onEachFeature: (f, l) => l.on("click", () => { if (!S.gEditing) openGroundDock(f.properties.id, false); }),
+  onEachFeature: (f, l) => l.on("click", () => openGroundDock(f.properties.id, false)),
 });
 layerCtl.addOverlay(groundLayer, "Freiflächen");
 function groundPopup(p, detail) {
@@ -119,15 +119,31 @@ function groundPopup(p, detail) {
 // review dock (20.12.2026, Christoph: the popup hid the map background with the orthophoto, the Sentinel-2 images were too
 // small, the facts hard to take in): a panel at the right edge of the map, the area stays visible left of it; key facts as
 // icon tiles, the images at full panel width, the review buttons at the bottom, everything else folded away
-const G_METHOD_ICON = { modulflaeche: "▦", zaunflaeche: "⬚", zaunflaeche_kalibriert: "⬚", s2_polygon: "🛰", s2_kalibriert: "🛰", luftbild: "▦" };
-const G_ORIGIN_ICON = { bestand_osm: "🗺", bestand_tzsam: "🌐", suche: "🛰" };
+// line icons of the review dock, same stroke as the editor toolbox (no emoji, 20.12.2026)
+const GI = {
+  power: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  date: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  type: '<path d="M3 17l4-9h10l4 9z"/><path d="M8.5 8l-1.5 9M15.5 8l1.5 9M5 12.5h14"/>',
+  sat: '<rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 12H3M21 12h-6M12 9V5M12 19v-4M5 9V6M19 9V6"/>',
+  map: '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/>',
+  target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/>',
+  radar: '<path d="M4 18a10 10 0 0116 0"/><path d="M8 18a5 5 0 018 0"/><path d="M12 18v-6"/>',
+  register: '<path d="M4 9l8-5 8 5"/><path d="M5 9v9M9.5 9v9M14.5 9v9M19 9v9M3 20h18"/>',
+  modules: '<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M3 12h18M9 5v14M15 5v14"/>',
+  photo: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 8"/>',
+  extend: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><rect x="9" y="9" width="6" height="6"/>',
+  pin: '<path d="M12 21s-6-6.2-6-11a6 6 0 0112 0c0 4.8-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+};
+const gi = (k) => `<svg class="gi-svg" viewBox="0 0 24 24" aria-hidden="true">${GI[k] || ""}</svg>`;
+const G_ORIGIN_ICON = { bestand_osm: "map", bestand_tzsam: "map", suche: "sat" };
 function gTile(icon, label, value, sub, cls) {
   return `<div class="gt ${cls || ""}"><div class="gt-i">${icon}</div><div><div class="gt-l">${esc(label)}</div>` +
     `<div class="gt-v">${value}</div>${sub ? `<div class="gt-s">${sub}</div>` : ""}</div></div>`;
 }
 // one line per finding: icon, label, value, detail (muted, cut with a tooltip) – compact list instead of tiles (20.12.2026)
 function gRow(icon, label, value, sub, cls) {
-  return `<div class="gr ${cls || ""}" title="${esc(label + (sub ? " – " + sub.replace(/<[^>]+>/g, "") : ""))}"><span class="gr-i">${icon}</span>` +
+  return `<div class="gr ${cls || ""}" title="${esc(label + (sub ? " – " + sub.replace(/<[^>]+>/g, "") : ""))}"><span class="gr-i">${GI[icon] ? gi(icon) : icon}</span>` +
     `<span class="gr-l">${esc(label)}</span><span class="gr-v">${value}</span><span class="gr-s">${sub || ""}</span></div>`;
 }
 function groundDockHtml(p) {
@@ -143,28 +159,29 @@ function groundDockHtml(p) {
   const share = k && z[k].s2 != null ? z[k].s2 : null;
   const confV = share != null ? `<span class="gbar"><span style="width:${Math.round(share * 100)}%"></span></span> ${Math.round(share * 100)} %` : "–";
   const radarOk = p.vv_kontrast_db != null && p.vv_kontrast_db <= -1.5;
-  const radar = p.vv_kontrast_db != null ? `${radarOk ? "✓" : "✗"} ${p.vv_kontrast_db > 0 ? "+" : ""}${String(p.vv_kontrast_db).replace(".", ",")} dB` : "–";
+  const radar = p.vv_kontrast_db != null ? `${p.vv_kontrast_db > 0 ? "+" : ""}${String(p.vv_kontrast_db).replace(".", ",")} dB` : "–";
   const reg = p.mastr ? `MaStR ${mw(p.mastr.kw)} MWp` : q.grw ? `GRW ${esc(q.grw.jahr)}-Q${esc(q.grw.quartal ?? "?")}` : q.osm_leistung_kwp ? `OSM ${mw(q.osm_leistung_kwp)} MWp` : "–";
   const regSub = p.mastr ? `seit ${esc((p.mastr.von || "").slice(0, 7))}, ${p.mastr.abstand_m ? fmt(p.mastr.abstand_m) + " m" : "in der Fläche"}` : "";
   const fine = q.feinpruefung, lm = q.luftbild_modul;
   const title = q.osm_name || (G_TXT[p.herkunft] || p.herkunft);
   return `<div class="gd-head"><div class="gd-title"><b>${esc(title)}</b> · ${fmt(p.flaeche_zaun_m2 / 1e4, 1)} ha` +
-      ` · <span class="gd-addr">${q.adresse ? "📍 " + esc(q.adresse.text) : '<span class="muted">📍 …</span>'}</span>` +
+      ` · ${gi("pin")}<span class="gd-addr">${q.adresse ? esc(q.adresse.text) : '<span class="muted">Ort wird gesucht …</span>'}</span>` +
       ` <span class="muted small">${esc(p.id)}</span>${q.bauabschnitt_von ? ` <span class="gbadge warn">Bauabschnitt von ${esc(q.bauabschnitt_von)}</span>` : ""}</div>` +
       `<button class="gd-x" title="Schließen (Esc)">✕</button></div>` +
     `<div class="gd-row"><div class="gd-info"><div class="grows">` +
-      gRow("⚡", "Leistung", blind ? "·" : kwp, blind ? "" : meth, !blind && q.leistung_unplausibel != null ? "bad" : "") +
-      gRow("📅", "In Betrieb", blind ? "·" : built, blind ? "" : builtSub) +
-      gRow("🧩", "Art", esc(G_TYPES[p.typ] || p.typ || "unbekannt"), lm?.typ && !blind ? "Luftbild: " + esc(G_TYPES[lm.typ] || lm.typ) : "") +
-      gRow(G_ORIGIN_ICON[p.herkunft] || "•", "Erkannt", esc(G_TXT[p.herkunft] || p.herkunft), p.herkunft === "suche" ? "S2/S1, 2 von 3" : "") +
-      gRow("🎯", "Konfidenz", blind ? "·" : confV, !blind && p.rueckschau_konfidenz != null ? `Rückschau ${Math.round(p.rueckschau_konfidenz * 100)} %` : "") +
-      gRow("📡", "Radar VV", blind ? "·" : radar, "", blind || p.vv_kontrast_db == null ? "" : radarOk ? "ok" : "bad") +
-      gRow("🏛", "Register", blind ? "·" : reg, blind ? "" : regSub) +
-      (lm && !blind ? gRow("▦", "Module LB", lm.anteil != null ? `${Math.round(lm.anteil * 100)} %` : "–",
+      gRow("power", "Leistung", blind ? "·" : kwp, blind ? "" : meth, !blind && q.leistung_unplausibel != null ? "bad" : "") +
+      gRow("date", "In Betrieb", blind ? "·" : built, blind ? "" : builtSub) +
+      gRow("type", "Art", esc(G_TYPES[p.typ] || p.typ || "unbekannt"), lm?.typ && !blind ? "Luftbild: " + esc(G_TYPES[lm.typ] || lm.typ) : "") +
+      gRow(G_ORIGIN_ICON[p.herkunft] || "sat", "Erkannt", esc(G_TXT[p.herkunft] || p.herkunft), p.herkunft === "suche" ? "S2/S1, 2 von 3" : "") +
+      gRow("target", "Konfidenz", blind ? "·" : confV, !blind && p.rueckschau_konfidenz != null ? `Rückschau ${Math.round(p.rueckschau_konfidenz * 100)} %` : "") +
+      gRow("radar", "Radar VV", blind ? "·" : radar, blind || p.vv_kontrast_db == null ? "" : radarOk ? "typisch für Modulfelder" : "untypisch für Modulfelder",
+        blind || p.vv_kontrast_db == null ? "" : radarOk ? "ok" : "bad") +
+      gRow("register", "Register", blind ? "·" : reg, blind ? "" : regSub) +
+      (lm && !blind ? gRow("modules", "Module LB", lm.anteil != null ? `${Math.round(lm.anteil * 100)} %` : "–",
         esc([lm.monat, lm.genutzt ? "genutzt" : lm.grund].filter(Boolean).join(" · ")), lm.genutzt ? "ok" : "") : "") +
-      (fine && !blind ? gRow(G_EMP_ICON[fine.empfehlung] || "?", "Luftbild", esc((G_EMP_TXT[fine.empfehlung] || fine.empfehlung).replace("Empfehlung: ", "")),
+      (fine && !blind ? gRow("photo", "Luftbild", esc((G_EMP_TXT[fine.empfehlung] || fine.empfehlung).replace("Empfehlung: ", "")),
         esc(fine.luftbild_monat || "")) : "") +
-      (q.erweiterung && !blind ? gRow("⤢", "Erweiterung", `${fmt(q.erweiterung.ha_alt, 1)} → <b>${fmt(q.erweiterung.ha_neu, 1)} ha</b>`, "Vorschlag grün gestrichelt") : "") +
+      (q.erweiterung && !blind ? gRow("extend", "Erweiterung", `${fmt(q.erweiterung.ha_alt, 1)} → <b>${fmt(q.erweiterung.ha_neu, 1)} ha</b>`, "Vorschlag grün gestrichelt") : "") +
     `</div>` +
     (blind ? "" : `<details class="gd-more"><summary>Alle Angaben</summary>${groundPopup(p, true)}</details>`) +
     `</div><div class="gd-img">${groundDockImages(p)}</div><div class="gd-foot">${groundReviewHtml(p)}</div></div>`;
@@ -198,7 +215,7 @@ function openGroundDock(id, fit) {
   groundGeoTool(id, !!prop && !S.gBlind);
   if (!p.quellen?.adresse) api(`/api/ground/${encodeURIComponent(id)}/adresse`).then((a) => {
     p.quellen = { ...(p.quellen || {}), adresse: a };
-    const el = $("#g-dock .gd-addr"); if (el && S.gOpen === id) el.textContent = "📍 " + (a.text || "–");
+    const el = $("#g-dock .gd-addr"); if (el && S.gOpen === id) el.textContent = a.text || "–";
   }).catch(() => { const el = $("#g-dock .gd-addr"); if (el) el.textContent = ""; });
   dock.querySelectorAll(".g-review [data-act]").forEach((el) => {
     const act = el.dataset.act;
@@ -216,10 +233,8 @@ const GeoTool = L.Control.extend({
   onAdd() {
     const box = L.DomUtil.create("div", "leaflet-bar g-geotool hidden");
     box.innerHTML = `<div class="gg-h">Umriss</div>` +
-      `<button data-geo="take" title="Erweiterungsvorschlag übernehmen (U)">⤢ Vorschlag übernehmen <kbd>U</kbd></button>` +
-      `<button data-geo="edit" title="Ecken ziehen, Zwischenpunkte für neue Ecken (V)">✎ Bearbeiten <kbd>V</kbd></button>` +
-      `<button data-geo="save" class="ok" title="Umriss speichern">💾 Speichern</button>` +
-      `<button data-geo="cancel" title="Bearbeitung verwerfen">✕ Abbrechen</button>`;
+      `<button data-geo="take" title="Erweiterungsvorschlag übernehmen (U)">${gi("extend")}Vorschlag übernehmen <kbd>U</kbd></button>` +
+      `<button data-geo="editor" title="Umriss im Editor bearbeiten: Zeiger, Polygon, Rechteck, Umriss suchen, Fang, Rückgängig (V)">${gi("edit")}Umriss bearbeiten <kbd>V</kbd></button>`;
     L.DomEvent.disableClickPropagation(box); L.DomEvent.disableScrollPropagation(box);
     return box;
   },
@@ -232,25 +247,15 @@ function groundGeoTool(id, hasProp) {
   if (!id) return;
   box.dataset.id = id;
   box.querySelector("[data-geo=take]").classList.toggle("hidden", !hasProp);
-  box.querySelector("[data-geo=save]").classList.add("hidden");
-  box.querySelector("[data-geo=cancel]").classList.add("hidden");
-  box.querySelector("[data-geo=edit]").classList.remove("hidden");
+
   box.querySelectorAll("[data-geo]").forEach((b) => b.onclick = () => groundGeo(id, b.dataset.geo));
 }
 function groundGeoClear() {
   if (S.gProp) { map.removeLayer(S.gProp); S.gProp = null; }
-  if (S.gEdit) { S.gEdit.forEach((x) => { x.editing?.disable(); map.removeLayer(x); }); S.gEdit = null; }
-  S.gEditing = false;
-}
-// a (multi)polygon as editable single polygons (Leaflet.draw edits one polygon at a time, nested multipolygon rings fail)
-function editableParts(geom) {
-  const polys = geom.type === "MultiPolygon" ? geom.coordinates : [geom.coordinates];
-  return polys.map((rings) => L.polygon(rings.map((r) => r.map(([x, y]) => [y, x])), { color: "#16a34a", weight: 3, fillOpacity: 0.1 }));
 }
 async function groundGeo(id, act) {
   const l = groundLayer.getLayers().find((x) => x.feature.properties.id === id);
   const prop = l?.feature.properties.quellen?.erweiterung?.geojson || null;
-  const box = geoTool.getContainer();
   const send = async (geometry, quelle) => {
     let r;
     try { r = await api(`/api/ground/${encodeURIComponent(id)}/geometry`, { json: { geometry, quelle, vorschlag: prop } }); }
@@ -262,27 +267,9 @@ async function groundGeo(id, act) {
     openGroundDock(id, false);
   };
   if (act === "take" && prop) return send(prop, "vorschlag");
-  if (act === "cancel") { groundGeoClear(); groundGeoTool(id, !!prop); return; }
-  if (act === "edit") {
-    groundGeoClear();
-    const src = prop || l?.feature.geometry;
-    if (!src) return;
-    S.gEditing = true;
-    S.gEdit = editableParts(src.type === "Feature" ? src.geometry : src);
-    S.gEdit.forEach((x) => { x.addTo(map); x.editing.enable(); });
-    map.fitBounds(L.featureGroup(S.gEdit).getBounds(), { maxZoom: 17, paddingTopLeft: [40, 40],
-      paddingBottomRight: [220, ($("#g-dock")?.offsetHeight || 0) + 40] });
-    box.querySelector("[data-geo=save]").classList.remove("hidden");
-    box.querySelector("[data-geo=cancel]").classList.remove("hidden");
-    box.querySelector("[data-geo=edit]").classList.add("hidden");
-    toast("Ecken ziehen, Zwischenpunkte ziehen für neue Ecken; dann „Speichern“.");
-  }
-  if (act === "save" && S.gEdit) {
-    const polys = S.gEdit.map((x) => x.toGeoJSON().geometry.coordinates);
-    return send(polys.length === 1 ? { type: "Polygon", coordinates: polys[0] } : { type: "MultiPolygon", coordinates: polys }, "hand");
-  }
+  if (act === "editor") return openGroundEditor(id);
 }
-function closeGroundDock() {
+function closeGroundDock(quiet) {
   groundGeoClear();
   groundGeoTool(null);
   $("#g-dock").classList.add("hidden");
@@ -379,12 +366,12 @@ function groundNext() {
 }
 document.addEventListener("keydown", (e) => {
   if (currentTab() !== "ground" || ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+  if (!$("#editor").classList.contains("hidden")) return;            // the outline editor has its own keys
   if (e.key === "n" || e.key === "N") groundNext();
   if (e.key === "Escape" && S.gOpen) { closeGroundDock(); return; }
   if (e.key === "[") { togglePanel(); return; }
   if (S.gOpen && (e.key === "u" || e.key === "U") && !e.metaKey && !e.ctrlKey) { e.preventDefault(); geoTool.getContainer().querySelector("[data-geo=take]:not(.hidden)")?.click(); return; }
-  if (S.gOpen && (e.key === "v" || e.key === "V") && !e.metaKey && !e.ctrlKey) { e.preventDefault(); geoTool.getContainer().querySelector("[data-geo=edit]:not(.hidden)")?.click(); return; }
-  if (S.gEditing) return;                                // while editing an outline the review keys stay off
+  if (S.gOpen && (e.key === "v" || e.key === "V") && !e.metaKey && !e.ctrlKey) { e.preventDefault(); geoTool.getContainer().querySelector("[data-geo=editor]")?.click(); return; }
   if (!S.gOpen) return;                                  // keys for the open area: 1–5 confirm with type, Enter confirm without type
   const typ = Object.keys(G_KEYS).find((k) => G_KEYS[k] === e.key);
   const reason = G_REASON_BTN.find((r) => r[3] === e.key.toUpperCase());
@@ -1480,6 +1467,15 @@ async function openItem(i) {
 const TOOL_TXT = { poly: "Polygon", rect: "Rechteck", rrect: "gedrehtes Rechteck", wand: "Umriss suchen", select: "Zeiger", pan: "Hand", zoom: "Lupe" };
 function info2(extra = "") {
   const m = M.item; if (!m) return; pvState();
+  if (M.ground) {
+    const g = M.ground, n = pvPolys().length;
+    $("#e-info").innerHTML = `<b>${esc(g.title || g.fid)}</b> · ${g.bg === "s2" ? "Sentinel-2" : "Luftbild"} ${esc(g.monat || "")} (${esc(g.quelle || "")}, ${fmt(g.res, 2)} m/Pixel)` +
+      ` · ${n} ${n === 1 ? "Teilfläche" : "Teilflächen"}, ${fmt(areaM2() / 1e4, 2)} ha${M.ghost ? " · Vorschlag gestrichelt – M übernimmt ihn" : ""}` +
+      ` · Nachbarflächen grau, der neue Umriss wird an ihnen abgeschnitten; Hinzugekommenes wird eigener Bauabschnitt${extra ? " · " + extra : ""}` +
+      `<span class="hint" style="color:#8f9bb3"> · Werkzeug <b>${TOOL_TXT[M.tool]}</b>${M.snap ? " · Fang an" : ""} · L Luftbild/Sentinel-2 · Enter speichert · <a href="#" id="e-helplink">Tasten (?)</a></span>`;
+    const hl = $("#e-helplink"); if (hl) hl.onclick = (e) => { e.preventDefault(); toggleHelp(); };
+    return;
+  }
   const ai = m.ai ? ` · KI (${esc(m.ai.provider)}/${esc(m.ai.mode)}): ${m.ai.pv_visible ? "PV" : "keine PV"}${m.ai.confidence != null ? ", Sicherheit " + fmt(m.ai.confidence, 2) : ""}${m.ai.reviewed ? ", geprüft" : ", <b>ungeprüft</b>"}${m.ai.note ? " – " + esc(m.ai.note) : ""}` : "";
   const ty = M.typo && M.typo.installations.length ? " · " + M.typo.installations.map((i) => `${esc(LAYOUT_TXT[i.layout] || i.layout)}${i.azimuth_deg != null ? " " + Math.round(i.azimuth_deg) + "°" + (i.azimuth2_deg != null ? "/" + Math.round(i.azimuth2_deg) + "°" : "") : ""} ${fmt(i.kwp_est, 1)} kWp`).join(", ") +
     ` → <b>${fmt(M.typo.summary.kwp_est, 1)} kWp</b> (${fmt(M.typo.summary.kwp_low, 0)}–${fmt(M.typo.summary.kwp_high, 0)})` : "";
@@ -1489,7 +1485,7 @@ function info2(extra = "") {
 }
 // installation typology of the drawn mask (layout, orientation, kWp), refreshed shortly after every change
 function typoRefresh() {
-  const m = M.item; if (!m) return;
+  const m = M.item; if (!m || M.ground) return;
   const polys = pvPolys(), key = m.name + JSON.stringify(polys);
   if (key === M.typoKey) return;
   M.typoKey = key; clearTimeout(M.typoT);
@@ -1525,7 +1521,7 @@ $("#m-reg-one").onclick = () => { if (M.item) regLookup([M.item.name]); };
 $("#e-reg").onclick = () => { if (M.item) regLookup([M.item.name]); };
 function toggleHelp(on) { const h = $("#e-help"), show = on === undefined ? h.classList.contains("hidden") : on; h.classList.toggle("hidden", !show); }
 function areaM2() {
-  const res = (S.info.profiles.find((p) => p.id === (M.dsProfile || S.info.config.profile)) || { resolution_m: 0.1 }).resolution_m;
+  const res = M.ground ? M.ground.res : (S.info.profiles.find((p) => p.id === (M.dsProfile || S.info.config.profile)) || { resolution_m: 0.1 }).resolution_m;
   let a = 0; for (const p of pvPolys()) { let s = 0; for (let i = 0; i < p.length; i++) { const [x1, y1] = p[i], [x2, y2] = p[(i + 1) % p.length]; s += x1 * y2 - x2 * y1; } a += Math.abs(s) / 2; }
   return a * res * res;
 }
@@ -1769,7 +1765,7 @@ $("#e-wauto").onclick = () => { M.wandAuto = !M.wandAuto; store.set("wandauto", 
 $("#e-wtol").oninput = () => { M.wandAuto = false; store.set("wandauto", false); M.wandTol = +$("#e-wtol").value; wandUi(); info2(); };
 async function wandAt(p) {
   const m = M.item; if (!m) return; info2("sucht Umriss …");
-  try { const r = await api(`/api/datasets/${M.ds}/items/${encodeURIComponent(m.name)}/outline`, { json: { x: p[0], y: p[1], tol: M.wandAuto ? "auto" : M.wandTol } });
+  try { const r = await api(`${edBase()}/outline`, { json: { x: p[0], y: p[1], tol: M.wandAuto ? "auto" : M.wandTol } });
     if (!r.polygon) { info2(esc(r.hint || "kein Umriss gefunden") + " – Toleranz mit ] erhöhen oder von Hand zeichnen"); return; }
     if (r.auto) { M.wandTol = Math.round(r.tol); wandUi(); }
     push(); M.polys.push(r.polygon); M.sel = M.polys.length - 1; M.vsel = -1; setLayerButtons(); draw();
@@ -1789,6 +1785,7 @@ $("#e-clear").onclick = () => { if (M.polys.length) { push(); M.polys = []; M.se
 // "PV present" follows from the areas: at least one area of the class PV modules (20.11.2026)
 function autoLabel() { return pvPolys().length ? 1 : 0; }
 function pvState() { const el = $("#e-pvstate"); if (!el || !M.item) return; const n = pvPolys().length;
+  if (M.ground) { el.textContent = `${n} ${n === 1 ? "Teilfläche" : "Teilflächen"} · ${fmt(areaM2() / 1e4, 1)} ha`; el.className = "pvstate " + (n ? "yes" : "no"); return; }
   el.textContent = n ? `PV vorhanden (${n} ${n === 1 ? "Fläche" : "Flächen"})` : "kein PV"; el.className = "pvstate " + (n ? "yes" : "no"); }
 $("#e-helpbtn").onclick = () => toggleHelp();
 $("#e-prev").onclick = () => openItem(M.idx - 1);
@@ -1847,11 +1844,12 @@ $("#jd-sample").onclick = async () => {
   catch (e) { alert(e.message); }
 };
 $("#e-next").onclick = () => openItem(M.idx + 1);
-$("#e-save").onclick = () => saveItem("done");
+$("#e-save").onclick = () => M.ground ? saveGround() : saveItem("done");
 $("#e-skip").onclick = () => saveItem("skip");
 $("#e-model").onclick = () => suggest(null);
 $("#e-ai").onclick = () => suggest($("#m-provider").value);
-$("#e-close").onclick = () => { showEditor(false); };
+$("#e-gbg").onclick = () => groundEditorBg();
+$("#e-close").onclick = () => { if (M.ground) closeGroundEditor(true); else showEditor(false); };
 setSnap(M.snap); $("#e-full").classList.toggle("on", !M.full);
 
 async function saveItem(status) {
@@ -1878,6 +1876,7 @@ function computeStats() {
 M.showGhost = store.get("ghost", true); M.ghost = null;
 async function loadGhost() {
   const m = M.item; M.ghost = null; if (!m || !M.showGhost) { draw(); return; }
+  if (M.ground) { M.ghost = M.ground.ghost.length ? M.ground.ghost : null; draw(); info2(); return; }
   try { const d = await api(`/api/datasets/${M.ds}/items/${encodeURIComponent(m.name)}/suggest`, { json: { cls_threshold: 0.3 } });
     if (M.item && M.item.name === m.name) { M.ghost = d.polygons || []; M.ghostProb = d.max_prob; draw();
       info2(M.ghost.length ? `Modellvorschlag eingeblendet (gestrichelt, Score ${fmt(d.max_prob, 2)}) – M übernimmt ihn` : "Modell sieht hier keine PV"); } }
@@ -1888,6 +1887,7 @@ $("#e-ghost").onclick = () => setGhost(!M.showGhost);
 $("#e-ghost").classList.toggle("on", M.showGhost);
 async function suggest(provider) {
   const m = M.item; if (!m) return;
+  if (M.ground && !(M.ghost && M.ghost.length)) { info2("Für diese Fläche gibt es keinen Erweiterungsvorschlag."); return; }
   if (!provider && M.ghost && M.ghost.length) {                 // take over the suggestion that is shown already
     setLayer("pv"); push(); M.polys.push(...JSON.parse(JSON.stringify(M.ghost))); M.ghost = null; setLayerButtons(); draw();
     info2("Modellvorschlag übernommen – prüfen, nachbessern, speichern"); return;
@@ -1900,7 +1900,55 @@ async function suggest(provider) {
     info2(provider ? `KI: ${d.pv_visible ? "PV sichtbar" : "keine PV"} (${fmt(d.confidence, 2)}) ${esc(d.note || "")} – prüfen und speichern` : `Modellvorschlag (Score ${fmt(d.max_prob, 2)}) – prüfen und speichern`);
   } catch (e) { info2(`<span style="color:#ff8a8a">${esc(e.message)}</span>`); }
 }
-function editorActive() { return currentTab() === "train" && S.sub === "data" && !$("#editor").classList.contains("hidden"); }
+function editorActive() { return !$("#editor").classList.contains("hidden") && (M.ground ? currentTab() === "ground" : currentTab() === "train" && S.sub === "data"); }
+// outline editing of ground-mounted areas in this editor (ground/editor.py, 20.12.2026): the area's outline is class PV,
+// neighbouring areas are the grey "footprint" (shown and snapped to), the extension proposal is the dashed suggestion
+async function openGroundEditor(fid, bg = "luftbild") {
+  const l = groundLayer.getLayers().find((x) => x.feature.properties.id === fid);
+  const p = l?.feature.properties || {};
+  toast(bg === "s2" ? "Sentinel-2-Bild wird vorbereitet …" : "Luftbild wird geladen …");
+  let d;
+  try { d = await api(`/api/ground/${encodeURIComponent(fid)}/editor?bg=${bg}`); }
+  catch (e) { toast("Bild nicht verfügbar: " + e.message + (bg !== "s2" ? " – L wechselt zu Sentinel-2" : "")); if (bg !== "s2" && M.ground?.fid !== fid) return openGroundEditor(fid, "s2"); return; }
+  M.ground = { fid, name: d.name, bg, res: d.res_m, quelle: d.quelle, monat: d.monat, ghost: d.ghost || [],
+    title: [p.quellen?.osm_name || G_TXT[p.herkunft] || "", p.quellen?.adresse?.text].filter(Boolean).join(" · ") };
+  M.item = { name: d.name, id: fid, width: d.width, height: d.height, footprint: d.others || [] };
+  M.cls = { pv: d.polygons || [] }; M.layer = "pv"; M.polys = M.cls.pv; setLayerButtons();
+  M.hist = []; M.cur = []; M.sel = -1; M.vsel = -1; M.dirty = false; M.corners = []; M.typo = null; M.typoKey = null;
+  M.ghost = M.showGhost && M.ground.ghost.length ? M.ground.ghost : null;
+  closeGroundDock(true);
+  document.body.classList.add("e-ground");
+  M.img = new Image();
+  M.img.onload = () => { $("#toast").classList.add("hidden"); showEditor(true); setTool("select"); fitView(); draw(); info2(); };
+  M.img.src = `${edBase()}/image?t=${Date.now()}`;
+  api(edBase() + "/wandtol").then((r) => { if (M.ground?.name === d.name) { M.wandTol = r.tol; wandUi(); } }).catch(() => {});
+  api(edBase() + "/corners").then((c) => { if (M.ground?.name === d.name) M.corners = c.points; }).catch(() => {});
+}
+function groundEditorBg() {
+  if (!M.ground) return;
+  if (M.dirty && !confirm("Ungespeicherte Änderungen verwerfen und Hintergrund wechseln?")) return;
+  openGroundEditor(M.ground.fid, M.ground.bg === "s2" ? "luftbild" : "s2");
+}
+function closeGroundEditor(reopen) {
+  const fid = M.ground?.fid;
+  showEditor(false); document.body.classList.remove("e-ground");
+  M.ground = null; M.item = null; M.img = null;
+  if (reopen && fid) openGroundDock(fid, false);
+}
+async function saveGround() {
+  if (!M.ground) return;
+  if (M.cur.length >= 3) closePoly();
+  const fid = M.ground.fid;
+  let r;
+  try { r = await api(`/api/ground/${encodeURIComponent(fid)}/editor`, { json: { name: M.ground.name, polygons: pvPolys() } }); }
+  catch (e) { info2(`<span style="color:#ff8a8a">${esc(e.message)}</span>`); return; }
+  toast(`Umriss gespeichert: ${fmt(r.kept_m2 / 1e4, 1)} ha` + (r.phase_id ? ` + Bauabschnitt ${fmt(r.phase_m2 / 1e4, 1)} ha` : "") +
+    (r.cut_m2 > 0 ? ` (${fmt(r.cut_m2 / 1e4, 1)} ha an Nachbarflächen abgeschnitten)` : ""));
+  closeGroundEditor(false);
+  await loadGround(false, true);
+  openGroundDock(fid, true);
+}
+const edBase = () => M.ground ? `/api/ground/editor/${encodeURIComponent(M.ground.name)}` : `/api/datasets/${M.ds}/items/${encodeURIComponent(M.item.name)}`;
 document.addEventListener("keydown", (e) => {
   if (!editorActive()) return;
   if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName) && document.activeElement.type !== "checkbox") return;
@@ -1912,7 +1960,10 @@ document.addEventListener("keydown", (e) => {
   if (k === " ") { space = true; setCursor(); e.preventDefault(); return; }
   if ((e.ctrlKey || e.metaKey) && kl === "z") { undo(); e.preventDefault(); return; }
   if (e.ctrlKey || e.metaKey) return;                            // leave browser shortcuts alone
-  if (k === "Enter") { e.preventDefault(); if (M.cur.length) closePoly(); else saveItem("done"); }
+  if (k === "Enter") { e.preventDefault(); if (M.cur.length) closePoly(); else if (M.ground) saveGround(); else saveItem("done"); }
+  else if (M.ground && kl === "l") groundEditorBg();
+  else if (M.ground && ["ArrowRight", "ArrowLeft"].includes(k)) return;
+  else if (M.ground && ["x", "w", "r", "k"].includes(kl)) return;
   else if (k === "Escape") { if (!$("#e-help").classList.contains("hidden")) toggleHelp(false); M.cur = []; M.rect = null; M.zrect = null; M.sel = -1; M.vsel = -1; draw(); }
   else if (k === "Delete" || (k === "Backspace" && M.sel >= 0)) {
     if (M.sel >= 0) { push();

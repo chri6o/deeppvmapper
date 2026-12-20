@@ -427,6 +427,7 @@
       <button id="e-full" title="Liste einblenden / Vollbild (B)">☰</button>
       <span id="e-pvstate" class="pvstate" title="Ergibt sich aus den Flächen: mindestens eine Fläche der Klasse PV-Module = „PV vorhanden“"></span>
       <span class="sp"></span>
+      <button id="e-gbg" class="g-only" title="Hintergrund wechseln: Luftbild / aktuelles Sentinel-2-Bild (L) – für Anlagen, die neuer sind als das Luftbild">Luftbild ⇄ Sentinel-2</button>
       <button id="e-reg" title="Registerdaten (MaStR) für dieses Bild bei PV-Map abfragen (R) – Ergebnis in der Infozeile">Register</button>
       <label class="check" title="Registerleistung dieses Bilds für die Kalibrierung der Leistungsschätzung verwenden"><input type="checkbox" id="e-usereg"> Register kalibriert</label>
       <button id="e-prev" title="Zurück (←)">←</button>
@@ -459,9 +460,9 @@
           <button id="e-model" data-tip="Modellvorschlag übernehmen · M" aria-label="Modell"><svg viewBox="0 0 24 24"><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></svg></button>
           <button id="e-ai" data-tip="KI-Vorschlag · K" aria-label="KI"><svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 4v4M9 13h.01M15 13h.01"/></svg></button>
         </div>
-        <div class="tb-h">Klasse <span id="e-clsname"></span></div>
+        <div class="tb-h t-only">Klasse <span id="e-clsname"></span></div>
         <div class="tb-cls" id="e-classes"></div>
-        <div class="tb-h">Schnellurteil</div>
+        <div class="tb-h t-only">Schnellurteil</div>
         <div id="e-review" class="tb-rev">
           <button data-cause="richtig" class="ok" data-tip="Gezeichnete PV stimmt – speichern und weiter">✓</button><button data-cause="teilweise" data-tip="PV, aber Fläche korrigieren (bleibt offen)">≈</button><button data-cause="gaube" data-tip="PV-Flächen → Gaube, speichern">Ga</button><button data-cause="dachfenster" data-tip="PV-Flächen → Dachfenster/Lichtkuppel, speichern">Fe</button><button data-cause="solarthermie" data-tip="PV-Flächen → Solarthermie, speichern">ST</button><button data-cause="schatten" data-tip="PV-Flächen → Schatten, speichern">Sch</button><button data-cause="dach_dunkel" data-tip="PV-Flächen → dunkle Dachfläche, speichern">Du</button><button data-cause="sonstiges" class="bad" data-tip="Falscher Treffer, sonstiges: PV-Flächen → Aufbau ohne Klasse · W">✗</button>
         </div>
