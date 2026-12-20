@@ -271,7 +271,7 @@ def run(job, cfg: dict):
         for r in regs:
             cc = (inventory.regions(cfg).get(r) or {}).get("cc")
             rows = con.execute("""
-                SELECT f.id, f.geom_zaun, f.flaeche_zaun_m2, f.quellen, q.bau_quartal, q.vor_2020
+                SELECT f.id, ST_AsBinary(f.geom_zaun), f.flaeche_zaun_m2, f.quellen, q.bau_quartal, q.vor_2020
                 FROM freiflaeche f LEFT JOIN ground_history_q q ON q.fid = f.id
                 WHERE f.region = %s AND f.pruefstatus <> 'verworfen'""" + ("" if p.get("redo") else " AND NOT f.quellen ? 'luftbild_modul'")
                                + " ORDER BY f.flaeche_zaun_m2 DESC", [r]).fetchall()
