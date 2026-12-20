@@ -1953,3 +1953,16 @@ def test_extend_train_from_labels(con, tmp_path):
         con.execute("INSERT INTO ground_extend_label (fid, geom_neu) VALUES (%s, ST_Multi(ST_GeomFromWKB(%s, 4326)))", [fid, poly.wkb])
     m = extend.train(cfg, con, print)
     assert m and m["f1_test"] > 0.9 and extend.load_model(cfg)["flaechen"] == 12
+
+
+def test_ground_editor_pixel_roundtrip():
+    from pvmapper import geo
+    from pvmapper.ground import editor
+    poly = sq(13.0, 52.3, 300)
+    win = geo.window_around(poly.buffer(0.002), "EPSG:25833", 0.5, 0, 64)
+    meta = {"crs": win.crs, "geotransform": list(win.geotransform)}
+    px = editor._poly_px(poly, win)
+    back = editor.px_to_geom(px, meta)
+    assert len(px) == 1 and back.symmetric_difference(poly).area / poly.area < 0.01
+    with pytest.raises(ValueError):
+        editor.px_to_geom([[[0, 0], [1, 1]]], meta)
