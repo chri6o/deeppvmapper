@@ -531,6 +531,14 @@ def test_mioze_gaps(con):
     assert set(g) == {"A", "B"} and g["A"]["luecke"] == 0 and g["B"]["luecke"] == 2 and g["B"]["kw_ac"] == 2000
 
 
+def test_method_check_allows_every_capacity_method(con):
+    """capacity writes 's2_kalibriert' since the orthophoto calibration – the check must allow it (failed 21.12.2026)"""
+    store.upsert(con, [_row()])
+    for m in ("modulflaeche", "zaunflaeche", "zaunflaeche_kalibriert", "s2_polygon", "s2_kalibriert"):
+        con.execute("UPDATE freiflaeche SET methode = %s", [m])
+    store.migrate(con)                                                  # idempotent once widened
+
+
 def test_capacity_uses_calibration_only_when_switched_on(tmp_path):
     import json as _j
     from pvmapper import typology
