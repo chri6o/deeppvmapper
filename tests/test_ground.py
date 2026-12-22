@@ -1728,6 +1728,7 @@ def test_local_run_tiles_prefetches_next_tile(tmp_path, monkeypatch):
 
     monkeypatch.setattr(local_s2, "prepare_tile", prep)
     monkeypatch.setattr(local_s2, "finish_tile", fin)
+    monkeypatch.setattr(local_s2, "mem_gb", lambda: (5.0, 40.0))
 
     class J:
         _cancel = threading.Event()
@@ -1739,6 +1740,34 @@ def test_local_run_tiles_prefetches_next_tile(tmp_path, monkeypatch):
     local_s2.run_tiles(J(), {}, todo, "a", "b", str(tmp_path), state, lambda: None)
     assert state["done"] == ["T0", "T1", "T3"] and state["failed"] == ["T2"]
     assert events.index(("lesen", 1)) < events.index(("modell", 0))   # tile 1 read while tile 0 computes
+
+
+def test_local_run_tiles_no_prefetch_when_memory_short(tmp_path, monkeypatch):
+    """too little free memory: the next tile is read after the current one (OOM loops, 21.12.2026)"""
+    import threading
+    events = []
+    monkeypatch.setattr(local_s2, "prepare_tile", lambda bbox, *a, **k: events.append(("lesen", bbox[0])) or
+                        ("g", bbox[0], {"sekunden": {"lesen": 1, "median": 1}}))
+
+    def fin(bbox, start, end, out, cfg, p, cancel=None):
+        events.append(("modell", bbox[0]))
+        open(out, "w").close()
+        p[2]["sekunden"]["modell"] = 1
+        return dict(p[2], szenen=1, szenen_genutzt=1, pv_px=0)
+    monkeypatch.setattr(local_s2, "finish_tile", fin)
+    monkeypatch.setattr(local_s2, "mem_gb", lambda: (25.0, 4.0))
+    logs = []
+
+    class J:
+        _cancel = threading.Event()
+        def check_cancel(self): pass
+        def log(self, m): logs.append(m)
+        def step(self, **k): pass
+    state = {}
+    local_s2.run_tiles(J(), {}, [{"id": f"T{i}", "bbox": [i, 0, 1, 1]} for i in range(3)], "a", "b", str(tmp_path), state, lambda: None)
+    assert state["done"] == ["T0", "T1", "T2"]
+    assert events == [("lesen", 0), ("modell", 0), ("lesen", 1), ("modell", 1), ("lesen", 2), ("modell", 2)]
+    assert any("nur 4 GB frei" in m for m in logs) and state["lokal"]["T0"]["speicher_gb"] == 25.0
 
 
 def test_lane_survives_deleted_cancelled_job(tmp_path):

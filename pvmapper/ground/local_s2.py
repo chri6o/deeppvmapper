@@ -421,25 +421,53 @@ def scan_tile(bbox: list, start: str, end: str, out: str, cfg: dict, log=print, 
     return finish_tile(bbox, start, end, out, cfg, prepare_tile(bbox, start, end, cfg, cancel), cancel)
 
 
+def mem_gb() -> tuple[float, float]:
+    """(this process's resident memory, memory still available on the machine) in GB, from /proc; (0, inf) elsewhere"""
+    rss, avail = 0.0, float("inf")
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    rss = int(line.split()[1]) / 1048576
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    avail = int(line.split()[1]) / 1048576
+    except OSError:
+        pass
+    return rss, avail
+
+
 def run_tiles(job, cfg: dict, todo: list[dict], start: str, end: str, d: str, state: dict, save_state):
     """local counterpart of coarse.run_tiles, restartable (finished tiles are kept). The downloads of the next tile run
     while the models of the current one compute (`ground_scan_prefetch`, default on)."""
     from concurrent.futures import ThreadPoolExecutor
     pending = [t for t in todo if not os.path.exists(os.path.join(d, t["id"] + ".tif"))]
     ahead = bool(cfg.get("ground_scan_prefetch", True))
+    # the service died 50 times on 21.12.2026 with 31 GB resident during a scan: the next tile is only read ahead while
+    # enough memory is free, otherwise after the current one
+    min_free = float(cfg.get("ground_scan_prefetch_min_gb", 14))
     ex = ThreadPoolExecutor(1)
     prep = lambda t: ex.submit(prepare_tile, t["bbox"], start, end, cfg, job.check_cancel)    # noqa: E731
     fut = prep(pending[0]) if pending and ahead else None
+    import gc
     t0 = time.time()
     try:
         for i, t in enumerate(pending):
             f = os.path.join(d, t["id"] + ".tif")
             job.check_cancel()
             try:
-                p = fut.result() if ahead else prepare_tile(t["bbox"], start, end, cfg, job.check_cancel)
+                p = fut.result() if fut is not None else prepare_tile(t["bbox"], start, end, cfg, job.check_cancel)
             except Exception as e:                                      # noqa: BLE001
                 p = e
-            fut = prep(pending[i + 1]) if ahead and i + 1 < len(pending) else None
+            fut = None
+            if ahead and i + 1 < len(pending):
+                gc.collect()
+                rss, avail = mem_gb()
+                if avail >= min_free:
+                    fut = prep(pending[i + 1])
+                else:
+                    job.log(f"Kachel {t['id']}: nur {avail:.0f} GB frei (Dienst {rss:.0f} GB) – nächste Kachel erst danach laden")
             try:
                 if isinstance(p, Exception):
                     raise p
@@ -454,16 +482,19 @@ def run_tiles(job, cfg: dict, todo: list[dict], start: str, end: str, d: str, st
                 t0 = time.time()
                 continue
             del p
+            gc.collect()
+            rss, avail = mem_gb()
+            r["speicher_gb"] = round(rss, 1)
             state.setdefault("seconds", {})[t["id"]] = round(time.time() - t0)
             state.setdefault("done", []).append(t["id"])
             state.setdefault("lokal", {})[t["id"]] = r
             job.step(kacheln=1)
             save_state()
-            if len(state["done"]) <= 2 or len(state["done"]) % 10 == 0:
+            if len(state["done"]) <= 2 or len(state["done"]) % 10 == 0 or rss > 20:
                 s = r["sekunden"]
                 job.log(f"Kachel {t['id']}: {r['szenen_genutzt']}/{r['szenen']} Szenen, {r['pv_px']} PV-Pixel, "
                         f"{(time.time() - t0) / 60:.1f} min (lesen {s['lesen']:.0f} s, Median {s['median']:.0f} s, "
-                        f"Modell {s['modell']:.0f} s" + (", Bilder der nächsten Kachel parallel)" if ahead else ")"))
+                        f"Modell {s['modell']:.0f} s, Dienst {rss:.0f} GB" + (", Bilder der nächsten Kachel parallel)" if ahead else ")"))
             t0 = time.time()
     finally:
         ex.shutdown(wait=True, cancel_futures=True)     # a running read stops at its next cancel check
