@@ -350,10 +350,10 @@ def koncesja_plants(text: str) -> list[dict]:
     chunks = [(parts[i], parts[i + 1]) for i in range(1, len(parts) - 1, 2)] or [("PVA" if re.search(r"fotowolt|słoneczn", t, re.I) else "", t)]
     out = []
     for code, c in chunks:
-        m = re.search(r"mocy zainstalowanej(?:\s+elektrycznej)?\s+(\d[\d\s]*(?:[,.]\d+)?)\s*MW", c)
+        m = re.search(r"(?:mocy zainstalowanej|zainstalowanej mocy)(?:\s+elektrycznej)?\s+(\d[\d\s]*(?:[,.]\d+)?)\s*MW", c)
         if not m:
             continue
-        loc = re.search(r"miejscowo\w+\s+(.+?)(?:,|\s+i\s+w\s+miejscowo|;)", c)
+        loc = re.search(r"miejscowo\w+\s+(.+?)(?:,|\s+i\s+|;)", c)
         gm = re.search(r"gmin\w*\s+([^,;]+)", c)
         pw = re.search(r"powiat\w*\s+([^,;]+)", c)
         wj = re.search(_WOJ, c)
@@ -361,8 +361,23 @@ def koncesja_plants(text: str) -> list[dict]:
             code = "PVA"
         out.append({"rodzaj": code, "mw": _num(re.sub(r"\s", "", m.group(1))), "ort": loc.group(1).strip() if loc else None,
                     "gmina": gm.group(1).strip() if gm else None, "powiat": pw.group(1).strip() if pw else None,
-                    "woj": re.sub(r"\s*[–-]\s*", "-", wj.group(1)).lower() if wj else None})
+                    "woj": _voivodeship(wj.group(1)) if wj else None})
     return out
+
+
+_VOIV = ["dolnośląskie", "kujawsko-pomorskie", "lubelskie", "lubuskie", "łódzkie", "małopolskie", "mazowieckie", "opolskie",
+         "podkarpackie", "podlaskie", "pomorskie", "śląskie", "świętokrzyskie", "warmińsko-mazurskie", "wielkopolskie",
+         "zachodniopomorskie"]
+
+
+def _voivodeship(s: str) -> str | None:
+    """the voivodeship's name in its standard form: decisions also write 'w województwie dolnośląskim', 'kujawsko – pomorskie'"""
+    t = norm(re.sub(r"\s*[–-]\s*", "-", s))
+    for v in sorted(_VOIV, key=len, reverse=True):              # 'pomorskie' would also start 'zachodniopomorskie'
+        n = norm(v)
+        if t.startswith(n[:-2]) or t == n:
+            return v
+    return None
 
 
 def pdf_text(path: str) -> str:

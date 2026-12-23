@@ -561,6 +561,13 @@ def test_koncesja_plants_from_decision_text():
            "0,999 MW, wykorzystującej w procesie spalania gaz ziemny, zlokalizowanej w miejscowości Wola Korzeniowa, gmina Szydłowiec, "
            "powiat szydłowiecki, województwo mazowieckie. 2. WARUNKI WYKONYWANIA DZIAŁALNOŚCI.")
     assert greg.koncesja_plants(gas)[0]["rodzaj"] == "SSP"
+    alt = ("1. Przedmiot i zakres działalności Przedmiot ... elektrowni fotowoltaicznej (PVA), o łącznej zainstalowanej mocy "
+           "elektrycznej 1,998 MW, zlokalizowanej w miejscowości Jakuszów i Dobrzejów, gmina Miłkowice, w województwie dolnośląskim. "
+           "2. Warunki wykonywania działalności.")
+    r = greg.koncesja_plants(alt)[0]
+    assert r["mw"] == pytest.approx(1.998) and r["ort"] == "Jakuszów" and r["woj"] == "dolnośląskie"
+    assert greg._voivodeship("warmińsko- mazurskie") == "warmińsko-mazurskie" and greg._voivodeship("pomorskie") == "pomorskie"
+    assert greg._voivodeship("zachodniopomorskie") == "zachodniopomorskie"
     u = greg.koncesja_units([dict(x, dkn=7, nr=i + 1, name="TEST sp. z o.o.", nip="1", od="2024-03-01", do="2044-03-01")
                              for i, x in enumerate(p)], "Kujawsko-Pomorskie")
     assert [x["unit_id"] for x in u] == ["K7-2"] and u[0]["netto_kw"] == pytest.approx(4998) and u[0]["start_date"] == "2024-03-01"
