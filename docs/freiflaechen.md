@@ -641,3 +641,12 @@ Zaunfläche × Dichte; diese Anlagen tragen `quellen.luftbild_modul.nachtrainier
 Brandenburgs (östlich der Oder in Polen, in Sachsen-Anhalt, Sachsen, Mecklenburg-Vorpommern) oder wurden über das Berliner Rechteck dem Berliner
 Dienst zugeordnet; der LGB- bzw. Berliner Dienst liefert dort nur leere Kacheln. `ortho.photo_sources` probiert jetzt alle Dienste, die den Punkt
 abdecken, der Reihe nach (Heimatland zuerst, GUGiK nur bei Bedarf und über die datierte Zeitreihe), bis einer ein Bild liefert.
+
+**Polnische Register: MIOZE und Konzessionen (23.12.2026).** Das URE stellt seine Register über eine offene, kostenlose Schnittstelle
+bereit (api.ure.gov.pl, Weiterverwendung erlaubt, tägliche Aktualisierung). MIOZE (50 kW bis 1 MW) hat je Anlage Ort, Woiwodschaft,
+Leistung, Beginn der Tätigkeit, Betreiber und NIP, aber keine Koordinaten. Die Konzessionen zur Stromerzeugung (über 1 MW) stehen dort nur
+als Liste; Art, Leistung und Ort der Anlage stehen im Bescheid (PDF), den `register.koncesje` einmal lädt, liest (`koncesja_plants`, pypdf)
+und zwischenspeichert. Beide Register werden über den Ort zugeordnet (`match_places`): Die Anlagen eines Ortes gehen an die eine Fläche
+im Umkreis von 3 km um den Ortsmittelpunkt, nur wenn es genau eine gibt. `compare` stellt unsere Schätzung der Registerleistung gegenüber
+(Register = AC, für den Vergleich × 1,2). Entscheidung Christoph: MIOZE importieren und abgleichen, Konzessionsbescheide auswerten,
+Marktauswertung als Dokument.

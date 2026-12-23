@@ -27,6 +27,9 @@ from . import inventory
 UA = "pvmapper/1.0 (+https://github.com/chri6o/deeppvmapper)"
 MASTR_PAGE = "https://www.marktstammdatenregister.de/MaStR/Datendownload"
 MIOZE_URL = "https://api.ure.gov.pl/api/MIOZERegistry/XML"
+# generation licences (> 1 MW): list as JSON, the plant (kind, capacity, place) only in each decision's PDF – the URE API is
+# free and may be reused (terms on rejestry.ure.gov.pl, 23.12.2026)
+KONCESJE_URL = "https://api.ure.gov.pl/api/ConcessionOtherFuel?RodzajKoncesji=WEE"
 DENSITY_LIMITS = (0.2, 2.0)        # MWp/ha outside → register entry or fence implausible, not used for calibration
 YEAR_BINS = [(None, 2011), (2012, 2018), (2019, 2021), (2022, None)]
 
@@ -63,7 +66,8 @@ def parse_mioze(data: bytes, area: str) -> list[dict]:
         out.append({"unit_id": f"{r.get('DKN')}-{r.get('IdInstalacji') or 1}", "name": r.get("Nazwa", "").strip(),
                     "ort": r.get("MiejscowoscInstalacji"), "netto_kw": mw * 1000 if mw is not None else None,
                     "start_date": (r.get("DataRozpoczeciaDzialalnosci") or "")[:10] or None,
-                    "attrs": {"nr_wpisu": r.get("NrWpisu"), "rodzaj": r.get("RodzajInstalacji")}})
+                    "attrs": {"nr_wpisu": r.get("NrWpisu"), "rodzaj": r.get("RodzajInstalacji"), "nip": r.get("Nip") or r.get("NIP"),
+                              "wpis": (r.get("DataWpisu") or "")[:10] or None}})
     return out
 
 
@@ -328,6 +332,133 @@ def gaps(con, region: str, radius_m: float = 3000, min_kw: float = 500) -> list[
             for o, x, y, n, kw, b in rows]
 
 
+# -- generation licences > 1 MW (PL) -------------------------------------------------------------------------------------
+
+_WOJ = r"wojew[oó]dztw\w*\s+([a-ząćęłńóśźż]+(?:\s*[–-]\s*[a-ząćęłńóśźż]+)?)"
+
+
+def koncesja_plants(text: str) -> list[dict]:
+    """the plants of one licence decision: [{rodzaj (PVA, WIL, …), mw, ort, gmina, powiat, woj}] from section 1
+    ("Przedmiot i zakres działalności"); PV also where no code is given but the words say photovoltaic"""
+    t = re.sub(r"\s+", " ", text)
+    a = re.search(r"PRZEDMIOT I ZAKRES", t, re.I)
+    if a:
+        t = t[a.end():]
+        b = re.search(r"\b2\.\s*WARUNKI", t, re.I)
+        t = t[: b.start()] if b else t[:4000]
+    parts = re.split(r"\((PV[A-Z]?|WI[A-Z]|WO[A-Z]|BG[A-Z]|BM[A-Z]|SSP|[A-Z]{3})\)", t)
+    chunks = [(parts[i], parts[i + 1]) for i in range(1, len(parts) - 1, 2)] or [("PVA" if re.search(r"fotowolt|słoneczn", t, re.I) else "", t)]
+    out = []
+    for code, c in chunks:
+        m = re.search(r"mocy zainstalowanej(?:\s+elektrycznej)?\s+(\d[\d\s]*(?:[,.]\d+)?)\s*MW", c)
+        if not m:
+            continue
+        loc = re.search(r"miejscowo\w+\s+(.+?)(?:,|\s+i\s+w\s+miejscowo|;)", c)
+        gm = re.search(r"gmin\w*\s+([^,;]+)", c)
+        pw = re.search(r"powiat\w*\s+([^,;]+)", c)
+        wj = re.search(_WOJ, c)
+        if not code and re.search(r"fotowolt|słoneczn", c, re.I):
+            code = "PVA"
+        out.append({"rodzaj": code, "mw": _num(re.sub(r"\s", "", m.group(1))), "ort": loc.group(1).strip() if loc else None,
+                    "gmina": gm.group(1).strip() if gm else None, "powiat": pw.group(1).strip() if pw else None,
+                    "woj": re.sub(r"\s*[–-]\s*", "-", wj.group(1)).lower() if wj else None})
+    return out
+
+
+def pdf_text(path: str) -> str:
+    from pypdf import PdfReader
+    return "\n".join((p.extract_text() or "") for p in PdfReader(path).pages[:4])
+
+
+def koncesje(cache: str, log=print, session=None, pause: float = 0.7) -> list[dict]:
+    """all generation licences with their PV plants, PDFs and parsed plants cached in `cache` (only new decisions are
+    fetched, one at a time); one entry per plant: licence fields + koncesja_plants()"""
+    import time
+    os.makedirs(os.path.join(cache, "pdf"), exist_ok=True)
+    s = session or requests.Session()
+    lst = s.get(KONCESJE_URL, headers={"User-Agent": UA}, timeout=180).json()
+    pj = os.path.join(cache, "koncesje_parsed.json")
+    parsed = json.load(open(pj)) if os.path.exists(pj) else {}
+    new = 0
+    for x in lst:
+        u = x.get("plik")
+        if not u:
+            continue
+        key = u.rsplit("/", 1)[-1]
+        if key in parsed:
+            continue
+        f = os.path.join(cache, "pdf", key + ".pdf")
+        if not os.path.exists(f):
+            r = s.get(u, headers={"User-Agent": UA}, timeout=120)
+            if r.status_code != 200:
+                continue
+            open(f, "wb").write(r.content)
+            new += 1
+            time.sleep(pause)
+        try:
+            parsed[key] = koncesja_plants(pdf_text(f))
+        except Exception as e:                                          # noqa: BLE001 – one unreadable decision
+            parsed[key] = {"fehler": f"{type(e).__name__}: {e}"[:200]}
+        if len(parsed) % 100 == 0:
+            json.dump(parsed, open(pj, "w"), ensure_ascii=False)
+            log(f"Konzessionen: {len(parsed)} von {len(lst)} Bescheiden gelesen")
+    json.dump(parsed, open(pj, "w"), ensure_ascii=False)
+    out = []
+    for x in lst:
+        key = (x.get("plik") or "").rsplit("/", 1)[-1]
+        for i, p in enumerate(parsed.get(key) or [] if isinstance(parsed.get(key), list) else []):
+            out.append({**p, "dkn": x.get("dkn"), "nr": i + 1, "name": (x.get("nazwa") or "").strip(), "nip": x.get("nip"),
+                        "od": x.get("dataOd"), "do": x.get("dataDo"), "wydana": x.get("dataWydania")})
+    log(f"Konzessionen: {len(lst)} Bescheide ({new} neu geladen), {len(out)} Anlagen, davon PV {sum(1 for p in out if p['rodzaj'].startswith('PV'))}")
+    return out
+
+
+def koncesja_units(plants: list[dict], area: str) -> list[dict]:
+    """PV plants of one voivodeship as register units (capacity in the licence = installed electrical, taken as AC)"""
+    want = norm(area)
+    return [{"unit_id": f"K{p['dkn']}-{p['nr']}", "name": p["name"], "ort": p["ort"],
+             "netto_kw": p["mw"] * 1000 if p.get("mw") is not None else None, "start_date": p.get("od"),
+             "attrs": {"nip": p.get("nip"), "gmina": p.get("gmina"), "powiat": p.get("powiat"), "rodzaj": p["rodzaj"],
+                       "koncesja_do": p.get("do")}}
+            for p in plants if p["rodzaj"].startswith("PV") and norm(p.get("woj")) == want]
+
+
+def match_places(con, source: str, region: str, radius_m: float = 3000) -> dict:
+    """place-level match for registers without coordinates (MIOZE, licences): the units of a place go to the one area
+    within `radius_m` of the place centre – only where exactly one area is there (a village with two parks stays open)"""
+    con.execute("DELETE FROM ground_register_match WHERE source = %s AND unit_id IN "
+                "(SELECT unit_id FROM ground_register WHERE source = %s AND region = %s)", [source, source, region])
+    con.execute("""
+      INSERT INTO ground_register_match (source, unit_id, fid, dist_m)
+      SELECT r.source, r.unit_id, c.ids[1], c.ds[1] FROM ground_register r
+      JOIN LATERAL (
+        SELECT array_agg(f.id ORDER BY d) AS ids, array_agg(d ORDER BY d) AS ds, count(*) AS n FROM (
+          SELECT f.id, ST_Distance(f.geom_zaun::geography, r.geom::geography) AS d FROM freiflaeche f
+          WHERE f.pruefstatus <> 'verworfen' AND f.id NOT LIKE '%%#%%'
+            AND ST_DWithin(f.geom_zaun::geography, r.geom::geography, %s)) f) c ON c.n = 1
+      WHERE r.source = %s AND r.region = %s AND r.geom IS NOT NULL
+      ON CONFLICT (source, unit_id) DO UPDATE SET fid = EXCLUDED.fid, dist_m = EXCLUDED.dist_m""", [radius_m, source, region])
+    m, f = con.execute("SELECT count(*), count(DISTINCT m.fid) FROM ground_register_match m JOIN ground_register r USING (source, unit_id) "
+                       "WHERE r.source = %s AND r.region = %s", [source, region]).fetchone()
+    tot = con.execute("SELECT count(*) FROM ground_register WHERE source = %s AND region = %s AND geom IS NOT NULL", [source, region]).fetchone()[0]
+    return {"einheiten_mit_ort": tot, "zugeordnet": m, "flaechen": f}
+
+
+def compare(con, source: str, region: str) -> dict:
+    """our capacity estimate against the register for areas matched by place (AC register → DC × 1.2 for the comparison)"""
+    rows = con.execute("""
+      SELECT f.id, (f.kwp_min + f.kwp_max) / 2, f.kwp_min, f.kwp_max, sum(r.netto_kw) * 1.2 FROM ground_register_match m
+      JOIN ground_register r USING (source, unit_id) JOIN freiflaeche f ON f.id = m.fid
+      WHERE m.source = %s AND f.region = %s AND f.kwp_min IS NOT NULL AND NOT f.quellen ? 'leistung_unplausibel'
+      GROUP BY f.id, f.kwp_min, f.kwp_max""", [source, region]).fetchall()
+    if not rows:
+        return {"n": 0}
+    rel = sorted(mid / reg - 1 for _, mid, _, _, reg in rows if reg)
+    return {"n": len(rows), "summe_schaetzung_mw": round(sum(r[1] for r in rows) / 1000), "summe_register_mwp": round(sum(r[4] for r in rows) / 1000),
+            "median_abweichung": round(statistics.median(rel), 3), "median_betrag": round(statistics.median(abs(x) for x in rel), 3),
+            "in_spanne": sum(1 for _, _, lo, hi, reg in rows if lo <= reg <= hi)}
+
+
 # -- job ---------------------------------------------------------------------------------------------------------------
 
 def run(job, cfg: dict):
@@ -346,10 +477,23 @@ def run(job, cfg: dict):
         units = parse_mioze(r.content, reg["register_area"])
         if not pbf:
             raise RuntimeError("Erst den Ausgangsbestand laden (OSM-Auszug fehlt).")
-        loc = locate(units, places(pbf, d))
+        pl = places(pbf, d)
+        loc = locate(units, pl)
         save(con, "mioze", key, units)
         g = gaps(con, key)
-        out.update(einheiten=len(units), orte=loc, luecken=g)
+        mz = match_places(con, "mioze", key)
+        out.update(einheiten=len(units), orte=loc, luecken=g, zuordnung=mz, vergleich=compare(con, "mioze", key))
+        if job.params.get("koncesje", True):                            # licences > 1 MW, decisions cached for all regions
+            plants = koncesje(os.path.join(os.path.dirname(d), "ure"), job.log)
+            ku = koncesja_units(plants, reg["register_area"])
+            kl = locate(ku, pl)
+            save(con, "koncesja", key, ku)
+            km = match_places(con, "koncesja", key)
+            out["koncesje"] = {"einheiten": len(ku), "orte": kl, "zuordnung": km, "vergleich": compare(con, "koncesja", key)}
+            job.log(f"Konzessionen ({reg['register_area']}): {len(ku)} PV-Anlagen über 1 MW, "
+                    f"{sum(u['netto_kw'] or 0 for u in ku) / 1000:,.0f} MW; Ort gefunden {kl['ort']}, einer Fläche zugeordnet {km['zugeordnet']}".replace(",", "."))
+        job.log(f"MIOZE: {mz['zugeordnet']} Anlagen über ihren Ort genau einer Fläche zugeordnet ({mz['flaechen']} Flächen); "
+                f"Vergleich mit der Schätzung: {out['vergleich']}")
         job.log(f"MIOZE ({reg['register_area']}): {len(units)} PV-Anlagen, {sum(u['netto_kw'] or 0 for u in units) / 1000:,.0f} MW AC; "
                 f"Ort gefunden {loc['ort']}, mehrdeutig {loc['mehrdeutig']}, unbekannt {loc['fehlt']}".replace(",", "."))
         top = [x for x in g if x["luecke"] > 0][:10]

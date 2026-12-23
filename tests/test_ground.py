@@ -531,6 +531,57 @@ def test_mioze_gaps(con):
     assert set(g) == {"A", "B"} and g["A"]["luecke"] == 0 and g["B"]["luecke"] == 2 and g["B"]["kw_ac"] == 2000
 
 
+
+KONC_MIXED = """1. PRZEDMIOT I ZAKRES DZIAŁALNOŚCI.
+Przedmiot działalności objętej niniejszą koncesją stanowi działalność gospodarcza polegająca na
+wytwarzaniu energii elektrycznej w następujących instalacjach odnawialnych źródeł energii:
+1. elektrowni wiatrowej (WIL), o nazwie Elektrownie Wiatrowe 4xVestas V90 – 2000 kW
+   Dzierlin, GPZ Sieradz, o łącznej mocy zainstalowanej 8,080 MW (4 × 2,020 MW),
+   zlokalizowanej w miejscowości Charłupia Wielka i w miejscowości Tworkowizna, gmina
+   Wróblew, powiat sieradzki, województwo łódzkie,
+2. elektrowni fotowoltaicznej (PVA), o łącznej mocy zainstalowanej 4,998 MW,
+   zlokalizowanej w miejscowości Ludkowo, gmina Pakość, powiat inowrocławski,
+   województwo kujawsko – pomorskie.
+2. WARUNKI PROWADZENIA DZIAŁALNOŚCI.
+2.1.    Warunki ogólne."""
+
+
+def test_koncesja_plants_from_decision_text():
+    p = greg.koncesja_plants(KONC_MIXED)
+    assert [x["rodzaj"] for x in p] == ["WIL", "PVA"]
+    assert p[0]["mw"] == pytest.approx(8.08) and p[0]["ort"] == "Charłupia Wielka" and p[0]["woj"] == "łódzkie"
+    assert p[1] == {"rodzaj": "PVA", "mw": pytest.approx(4.998), "ort": "Ludkowo", "gmina": "Pakość", "powiat": "inowrocławski",
+                    "woj": "kujawsko-pomorskie"}
+    one = ("1. PRZEDMIOT I ZAKRES DZIAŁALNOŚCI Przedmiot działalności ... w instalacji odnawialnego źródła energii: elektrowni "
+           "fotowoltaicznej (PVA), o łącznej mocy zainstalowanej elektrycznej 1 199,5 MW, zlokalizowanej w miejscowości Leżachów, gmina "
+           "Sieniawa, powiat przeworski, województwo podkarpackie. 2. Warunki wykonywania działalności.")
+    q = greg.koncesja_plants(one)
+    assert len(q) == 1 and q[0]["mw"] == pytest.approx(1199.5) and q[0]["gmina"] == "Sieniawa"
+    gas = ("1. PRZEDMIOT I ZAKRES DZIAŁALNOŚCI 1.1. ... w jednostce kogeneracji (SSP), o łącznej mocy zainstalowanej elektrycznej "
+           "0,999 MW, wykorzystującej w procesie spalania gaz ziemny, zlokalizowanej w miejscowości Wola Korzeniowa, gmina Szydłowiec, "
+           "powiat szydłowiecki, województwo mazowieckie. 2. WARUNKI WYKONYWANIA DZIAŁALNOŚCI.")
+    assert greg.koncesja_plants(gas)[0]["rodzaj"] == "SSP"
+    u = greg.koncesja_units([dict(x, dkn=7, nr=i + 1, name="TEST sp. z o.o.", nip="1", od="2024-03-01", do="2044-03-01")
+                             for i, x in enumerate(p)], "Kujawsko-Pomorskie")
+    assert [x["unit_id"] for x in u] == ["K7-2"] and u[0]["netto_kw"] == pytest.approx(4998) and u[0]["start_date"] == "2024-03-01"
+
+
+def test_register_match_by_place(con):
+    """a place with exactly one area nearby gets its units; a place with two areas stays open (no guessing)"""
+    store.upsert(con, [_row("ff-pl-TEST-a", region="pl", geom_zaun=sq(17.0, 52.0, 100), kwp_min=1500, kwp_max=2500),
+                       _row("ff-pl-TEST-b", region="pl", geom_zaun=sq(17.5, 52.2, 100)),
+                       _row("ff-pl-TEST-c", region="pl", geom_zaun=sq(17.505, 52.2, 100))])
+    greg.save(con, "mioze", "pl", [
+        {"unit_id": "1-1", "ort": "A", "netto_kw": 999, "lonlat": (17.001, 52.001), "geom_kind": "ort"},
+        {"unit_id": "1-2", "ort": "A", "netto_kw": 700, "lonlat": (17.001, 52.001), "geom_kind": "ort"},
+        {"unit_id": "2-1", "ort": "B", "netto_kw": 1000, "lonlat": (17.502, 52.2), "geom_kind": "ort"},
+        {"unit_id": "3-1", "ort": "C", "netto_kw": 1000, "lonlat": None, "geom_kind": "mehrdeutig"}])
+    m = greg.match_places(con, "mioze", "pl")
+    assert m == {"einheiten_mit_ort": 3, "zugeordnet": 2, "flaechen": 1}
+    c = greg.compare(con, "mioze", "pl")
+    assert c["n"] == 1 and c["summe_register_mwp"] == 2 and c["in_spanne"] == 1
+
+
 def test_method_check_allows_every_capacity_method(con):
     """capacity writes 's2_kalibriert' since the orthophoto calibration – the check must allow it (failed 21.12.2026)"""
     store.upsert(con, [_row()])
