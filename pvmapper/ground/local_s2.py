@@ -421,6 +421,16 @@ def scan_tile(bbox: list, start: str, end: str, out: str, cfg: dict, log=print, 
     return finish_tile(bbox, start, end, out, cfg, prepare_tile(bbox, start, end, cfg, cancel), cancel)
 
 
+def trim_memory() -> None:
+    """hand freed heap memory back to the system (glibc): the reader threads leave tile-sized holes in many malloc arenas,
+    the resident size grew to 26–28 GB between tiles and the service died 17 times on 22.12.2026"""
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
 def mem_gb() -> tuple[float, float]:
     """(this process's resident memory, memory still available on the machine) in GB, from /proc; (0, inf) elsewhere"""
     rss, avail = 0.0, float("inf")
@@ -463,6 +473,7 @@ def run_tiles(job, cfg: dict, todo: list[dict], start: str, end: str, d: str, st
             fut = None
             if ahead and i + 1 < len(pending):
                 gc.collect()
+                trim_memory()
                 rss, avail = mem_gb()
                 if avail >= min_free:
                     fut = prep(pending[i + 1])
@@ -483,6 +494,7 @@ def run_tiles(job, cfg: dict, todo: list[dict], start: str, end: str, d: str, st
                 continue
             del p
             gc.collect()
+            trim_memory()
             rss, avail = mem_gb()
             r["speicher_gb"] = round(rss, 1)
             state.setdefault("seconds", {})[t["id"]] = round(time.time() - t0)

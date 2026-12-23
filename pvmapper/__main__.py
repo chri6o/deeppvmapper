@@ -20,6 +20,12 @@ import time
 
 from . import config as cfgmod
 
+try:                                                    # few malloc arenas: the scan's reader threads fragment the heap
+    import ctypes as _ct                                # otherwise (OOM loops 21./22.12.2026)
+    _ct.CDLL("libc.so.6").mallopt(-8, 4)               # M_ARENA_MAX
+except (OSError, AttributeError):
+    pass
+
 
 def _cfg(args):
     cfg = cfgmod.load(args.config)
