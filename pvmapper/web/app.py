@@ -538,6 +538,11 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
                 for f in fc["features"]:
                     if f["id"] in near:
                         f["properties"]["mastr"] = near[f["id"]]
+            if region and region.startswith("pl-") and len(fc["features"]) <= 5000:     # URE registers matched by place
+                pu = greg.place_units(con, [f["id"] for f in fc["features"]])
+                for f in fc["features"]:
+                    if f["id"] in pu:
+                        f["properties"]["ure"] = pu[f["id"]]
             return fc
 
     @app.get("/api/ground/chip/{fid}.jpg")

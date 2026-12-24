@@ -160,8 +160,9 @@ function groundDockHtml(p) {
   const confV = share != null ? `<span class="gbar"><span style="width:${Math.round(share * 100)}%"></span></span> ${Math.round(share * 100)} %` : "–";
   const radarOk = p.vv_kontrast_db != null && p.vv_kontrast_db <= -1.5;
   const radar = p.vv_kontrast_db != null ? `${p.vv_kontrast_db > 0 ? "+" : ""}${String(p.vv_kontrast_db).replace(".", ",")} dB` : "–";
-  const reg = p.mastr ? `MaStR ${mw(p.mastr.kw)} MWp` : q.grw ? `GRW ${esc(q.grw.jahr)}-Q${esc(q.grw.quartal ?? "?")}` : q.osm_leistung_kwp ? `OSM ${mw(q.osm_leistung_kwp)} MWp` : "–";
-  const regSub = p.mastr ? `seit ${esc((p.mastr.von || "").slice(0, 7))}, ${p.mastr.abstand_m ? fmt(p.mastr.abstand_m) + " m" : "in der Fläche"}` : "";
+  const reg = p.mastr ? `MaStR ${mw(p.mastr.kw)} MWp` : p.ure ? `${esc(p.ure.quellen.join(" + "))} ${mw(p.ure.kw)} MW` : q.grw ? `GRW ${esc(q.grw.jahr)}-Q${esc(q.grw.quartal ?? "?")}` : q.osm_leistung_kwp ? `OSM ${mw(q.osm_leistung_kwp)} MWp` : "–";
+  const regSub = p.mastr ? `seit ${esc((p.mastr.von || "").slice(0, 7))}, ${p.mastr.abstand_m ? fmt(p.mastr.abstand_m) + " m" : "in der Fläche"}` :
+    p.ure ? `AC, ${p.ure.n} Eintr${p.ure.n > 1 ? "äge" : "ag"} seit ${esc((p.ure.von || "").slice(0, 7))} · ${esc(p.ure.name || "")}${p.ure.betreiber > 1 ? ` + ${p.ure.betreiber - 1} weitere` : ""}` : "";
   const fine = q.feinpruefung, lm = q.luftbild_modul;
   const title = q.osm_name || (G_TXT[p.herkunft] || p.herkunft);
   return `<div class="gd-head"><div class="gd-title"><b>${esc(title)}</b> · ${fmt(p.flaeche_zaun_m2 / 1e4, 1)} ha` +

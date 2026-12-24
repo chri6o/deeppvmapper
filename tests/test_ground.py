@@ -587,6 +587,8 @@ def test_register_match_by_place(con):
     assert m == {"einheiten_mit_ort": 3, "zugeordnet": 2, "flaechen": 1}
     c = greg.compare(con, "mioze", "pl")
     assert c["n"] == 1 and c["summe_register_mwp"] == 2 and c["in_spanne"] == 1
+    u = greg.place_units(con, ["ff-pl-TEST-a", "ff-pl-TEST-b"])                  # the review panel's register row
+    assert list(u) == ["ff-pl-TEST-a"] and u["ff-pl-TEST-a"]["kw"] == 1699 and u["ff-pl-TEST-a"]["quellen"] == ["MIOZE"]
 
 
 def test_method_check_allows_every_capacity_method(con):

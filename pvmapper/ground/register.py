@@ -265,6 +265,27 @@ def nearest_units(con, ids: list[str], max_m: float = 300) -> dict[str, dict]:
             for i, n, kw, a, b, d in rows}
 
 
+def place_units(con, ids: list[str]) -> dict[str, dict]:
+    """per area: the Polish register entries matched by place (MIOZE, licences) – shown in the review panel like the MaStR
+    hint: source, count, summed capacity (AC), operator, earliest start, distance of the place centre"""
+    if not ids:
+        return {}
+    rows = con.execute("""
+      SELECT m.fid, r.source, count(*), round(sum(r.netto_kw)), min(r.start_date), min(r.name), round(min(m.dist_m)), count(DISTINCT r.attrs->>'nip')
+      FROM ground_register_match m JOIN ground_register r USING (source, unit_id)
+      WHERE m.fid = ANY(%s) AND r.source IN ('mioze', 'koncesja') GROUP BY m.fid, r.source""", [ids]).fetchall()
+    out: dict[str, dict] = {}
+    for fid, src, n, kw, von, name, d, nips in rows:
+        e = out.setdefault(fid, {"n": 0, "kw": 0, "quellen": [], "von": None, "name": None, "betreiber": 0, "abstand_ort_m": d})
+        e["n"] += n
+        e["kw"] += kw or 0
+        e["quellen"].append("MIOZE" if src == "mioze" else "Konzession")
+        e["von"] = min(x for x in (e["von"], von.isoformat() if von else None) if x) if (e["von"] or von) else None
+        e["name"] = e["name"] or name
+        e["betreiber"] += nips
+    return out
+
+
 def pairs(con, region: str) -> list[dict]:
     """fences with matched MaStR units: gross capacity (DC) summed per fence, first commissioning year"""
     rows = con.execute("""
