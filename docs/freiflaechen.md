@@ -650,3 +650,9 @@ und zwischenspeichert. Beide Register werden über den Ort zugeordnet (`match_pl
 im Umkreis von 3 km um den Ortsmittelpunkt, nur wenn es genau eine gibt. `compare` stellt unsere Schätzung der Registerleistung gegenüber
 (Register = AC, für den Vergleich × 1,2). Entscheidung Christoph: MIOZE importieren und abgleichen, Konzessionsbescheide auswerten,
 Marktauswertung als Dokument.
+
+**Ergebnisliste filtern, sortieren, gruppieren (25.12.2026).** Die Liste im Reiter Freiflächen hat eine Filterleiste (Quartal
+der Inbetriebnahme von–bis, Leistung, Anlagenart, Größenklasse, Register mit/ohne/Abweichung > 40 %), sortierbare Spalten
+(Klick auf den Kopf), Gruppieren mit Summen (Region, Jahr, Quartal, Prüfstatus, Herkunft, Größenklasse, Anlagenart,
+Register-Zuordnung; Klick auf eine Gruppe filtert auf sie), „alle Regionen“, breite Ansicht und CSV-Export. Unplausible
+Leistungen werden gezählt, aber nicht summiert; Registerleistung in Polen = AC × 1,2. Die Ansicht wird im Browser gespeichert.

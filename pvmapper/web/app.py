@@ -533,16 +533,18 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
                     f["properties"]["bau_quartal"] = ghq.qlabel(q) if q else ("vor 2020" if v20 else None)
                     f["properties"]["inbetrieb_quartal"] = ghq.qlabel(ib) if ib else None
                     f["properties"]["bau_vorlaeufig"] = bool(prov)
-            if region and region.startswith("de-") and len(fc["features"]) <= 5000:     # MaStR hint for the review panel
-                near = greg.nearest_units(con, [f["id"] for f in fc["features"]])
-                for f in fc["features"]:
-                    if f["id"] in near:
-                        f["properties"]["mastr"] = near[f["id"]]
-            if region and region.startswith("pl-") and len(fc["features"]) <= 5000:     # URE registers matched by place
-                pu = greg.place_units(con, [f["id"] for f in fc["features"]])
-                for f in fc["features"]:
-                    if f["id"] in pu:
-                        f["properties"]["ure"] = pu[f["id"]]
+            # register hints for the review panel and the list (all regions too, 25.12.2026): MaStR in Germany, the URE
+            # registers matched by place in Poland
+            reg_of = {f["id"]: (f["properties"].get("region") or region or "") for f in fc["features"]}
+            de = [i for i, r in reg_of.items() if r.startswith("de-")]
+            pl = [i for i, r in reg_of.items() if r.startswith("pl-")]
+            near = greg.nearest_units(con, de) if de and len(de) <= 25000 else {}
+            pu = greg.place_units(con, pl) if pl else {}
+            for f in fc["features"]:
+                if f["id"] in near:
+                    f["properties"]["mastr"] = near[f["id"]]
+                if f["id"] in pu:
+                    f["properties"]["ure"] = pu[f["id"]]
             return fc
 
     @app.get("/api/ground/chip/{fid}.jpg")

@@ -341,3 +341,16 @@ body.e-ground #e-review, body.e-ground .t-only, body.e-ground #e-classes, body.e
 #g-dock .gd-foot .ggroup { margin: 2px 0; padding: 3px 5px; gap: 3px; }
 #g-dock .gd-foot .gh { font-size: 10.5px; margin: 0; }
 #g-dock .gd-foot .gbtn { line-height: 1.5; }
+
+/* ground result list: filter bar, sortable headers, group table (25.12.2026) */
+.glistbar { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; align-items: center; }
+.glistbar select, .glistbar input { font-size: 12px; padding: 2px 4px; max-width: 9.5em; }
+.glistbar input[type=number] { width: 5.5em; }
+#g-list th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+#g-list th.sortable:hover, #g-list th.sortable.on { color: var(--accent, #1565c0); }
+#g-list td.warn { color: var(--warn, #b26a00); font-weight: 600; }
+#g-list td.bad { color: var(--bad, #c62828); }
+#g-list table.gagg { margin-bottom: 10px; }
+#g-list table.gagg td:not(:first-child), #g-list table.gagg th:not(:first-child) { text-align: right; }
+body.panel-wide:not(.panel-off) #panel { width: min(62vw, 1150px); }
+#g-list .gtbl { overflow-x: auto; }

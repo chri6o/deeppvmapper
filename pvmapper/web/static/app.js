@@ -360,7 +360,7 @@ async function groundReview(id, action, extra = {}) {
   if (["confirm", "discard", "no_image"].includes(action)) groundNext();
 }
 function groundNext() {
-  const rows = $$("#g-list tr.click");
+  const rows = $$("#g-list tr.click[data-id]");
   if (!rows.length) { toast("Keine weiteren Flächen in dieser Auswahl"); return; }
   const i = rows.findIndex((tr) => tr.dataset.id === S.gLast);
   (rows[i + 1] || rows[0]).click();
@@ -384,7 +384,7 @@ document.addEventListener("keydown", (e) => {
 });
 async function loadGround(fit, keepView) {
   const region = $("#g-region").value, h = $("#g-filter").value, st0 = $("#g-status").value;
-  const qs = new URLSearchParams({ region });
+  const qs = new URLSearchParams(region === "*" ? {} : { region });
   S.gBlind = st0.startsWith("stichprobe:");
   if (h) qs.set("herkunft", h);
   if (S.gBlind) qs.set("stichprobe", st0.slice(11));
@@ -393,7 +393,7 @@ async function loadGround(fit, keepView) {
   else if (st0 === "kandidat:luftbild") qs.set("wartet", "luftbild");
   if ($("#g-register")?.value) qs.set("register", $("#g-register").value);
   let fc, st;
-  try { [fc, st] = await Promise.all([api("/api/ground/features?" + qs), api("/api/ground/stats?region=" + encodeURIComponent(region))]); }
+  try { [fc, st] = await Promise.all([api("/api/ground/features?" + qs), api("/api/ground/stats" + (region === "*" ? "" : "?region=" + encodeURIComponent(region)))]); }
   catch (e) { $("#g-stats").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
   groundLayer.clearLayers(); groundLayer.addData(fc);
   const by = {};
@@ -401,31 +401,179 @@ async function loadGround(fit, keepView) {
   $("#g-stats").innerHTML = Object.keys(by).length ? Object.entries(by).map(([k, v]) =>
     `<div><b>${fmt(v.n)}</b> ${esc(G_TXT[k] || k)}<br><span class="muted">${fmt(v.ha)} ha${v.drop ? ", " + fmt(v.drop) + " verworfen" : ""}</span></div>`).join("")
     : `<p class="hint">Noch keine Daten für diese Region: unten „Ausgangsbestand laden“.</p>`;
-  // highest second-check score first (most likely PV), then size; without a score by size
+  S.gFc = fc;
+  renderGroundList();
+  if (fit && !keepView && groundLayer.getLayers().length) map.fitBounds(groundLayer.getBounds(), { maxZoom: 15 });
+  groundOrtho();
+}
+// ---- result list: filter, sort, group (Christoph, 25.12.2026: "filterbar, sortierbar und aggregierbar") ----
+const G_VIEW_KEY = "pvm-ground-view";
+function gView() {          // one object for the whole session: handlers change it, every render reads it
+  if (!S.gView) {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(G_VIEW_KEY) || "null"); } catch (e) { saved = null; }
+    S.gView = Object.assign({ sort: "auto", dir: -1, group: "", f: {} }, saved || {});
+  }
+  return S.gView;
+}
+function gSaveView() { try { localStorage.setItem(G_VIEW_KEY, JSON.stringify(S.gView)); } catch (e) { /* private mode */ } }
+const gQuarter = (p) => p.inbetrieb_quartal || p.bau_quartal || "";
+const gYear = (p) => { const q = gQuarter(p); return !q ? "" : q.startsWith("vor") ? "vor 2020" : q.slice(0, 4); };
+const gUnpl = (p) => p.quellen?.leistung_unplausibel != null;
+const gMW = (p) => p.kwp_min == null ? null : (p.kwp_min + p.kwp_max) / 2000;
+// register capacity in MWp: MaStR gross (DC) as is, Polish registers state AC → × 1.2 for the comparison
+const gReg = (p) => p.mastr ? { src: "MaStR", mwp: p.mastr.kw / 1000 } : p.ure ? { src: p.ure.quellen.join(" + "), mwp: p.ure.kw * 1.2 / 1000 } : null;
+const gRegDiff = (p) => { const r = gReg(p), m = gMW(p); return r && m && r.mwp ? m / r.mwp - 1 : null; };
+const G_CLS = [[1, "unter 1 MW"], [5, "1–5 MW"], [20, "5–20 MW"], [50, "20–50 MW"], [Infinity, "über 50 MW"]];
+const gCls = (p) => { const m = gMW(p); return m == null ? "ohne Leistung" : G_CLS.find(([hi]) => m < hi)[1]; };
+const gRegClass = (p) => { const r = gReg(p), d = gRegDiff(p); return !r ? "ohne Register" : d != null && Math.abs(d) > 0.4 ? "Register, Abweichung > 40 %" : "mit Register"; };
+const G_GROUPS = {
+  region: ["Region", (p) => (S.gRegions?.regions?.[p.region] || {}).name || p.region],
+  jahr: ["Jahr (Inbetriebnahme)", (p) => gYear(p) || "ohne Datum"],
+  quartal: ["Quartal (Inbetriebnahme)", (p) => gQuarter(p) || "ohne Datum"],
+  status: ["Prüfstatus", (p) => G_STATUS[p.pruefstatus] || p.pruefstatus],
+  herkunft: ["Herkunft", (p) => G_TXT[p.herkunft] || p.herkunft],
+  klasse: ["Größenklasse", gCls],
+  art: ["Anlagenart", (p) => G_TYPES[p.typ] || p.typ || "unbekannt"],
+  register: ["Register-Zuordnung", gRegClass],
+};
+function gSortKeys() {
   const sc = (p) => p.quellen?.nachpruefung?.wert ?? -1;
   const EMP = { bestaetigen: 0, pruefen: 1, verwerfen: 2 };          // orthophoto check (fine.py): its recommendation first
   const em = (p) => EMP[p.quellen?.feinpruefung?.empfehlung] ?? 1.5;
-  const nr = (p) => p.quellen?.stichprobe?.nr ?? 1e9;
-  const cand = fc.features.slice().sort(S.gBlind ? (a, b) => nr(a.properties) - nr(b.properties)
-    : (a, b) => em(a.properties) - em(b.properties) || sc(b.properties) - sc(a.properties) || b.properties.flaeche_zaun_m2 - a.properties.flaeche_zaun_m2);
-  const sum = (k) => cand.reduce((a, f) => a + (f.properties[k] || 0), 0);
-  if (cand.some((f) => f.properties.kwp_min != null))
-    $("#g-stats").insertAdjacentHTML("beforeend", `<div><b>${fmt(sum("kwp_min") / 1000)}–${fmt(sum("kwp_max") / 1000)}</b> MWp<br><span class="muted">Auswahl, geschätzt</span></div>`);
-  const s2 = (p) => { const z = p.zeitreihe || {}, k = Object.keys(z).sort().pop(); return k && z[k].s2 != null ? Math.round(z[k].s2 * 100) + " %" : "–"; };
-  $("#g-list").innerHTML = cand.length ? `<h3>${fmt(cand.length)} Flächen in der Auswahl${cand.length > 300 ? " (300 wahrscheinlichste gelistet)" : ""}</h3>` +
-    `<table class="tbl"><tr><th>Fläche</th><th>Herkunft</th><th>Stand</th><th title="Luftbild-Prüfung: Empfehlung">LB</th><th title="Nachprüf-Modell: Wahrscheinlichkeit PV (0–100)">Modell</th><th title="zuletzt als PV erkannt (Sentinel-2)">S2</th><th title="geschätzte DC-Leistung (Mitte der Spanne)">MWp</th><th>Name / Boden 2021</th></tr>` +
-    cand.slice(0, 300).map((f) => { const p = f.properties, q = p.quellen || {}, wc = q.worldcover_2021 || {};
+  const s2 = (p) => { const z = p.zeitreihe || {}, k = Object.keys(z).sort().pop(); return k && z[k].s2 != null ? z[k].s2 : -1; };
+  return {
+    ha: ["Fläche", (p) => p.flaeche_zaun_m2], herkunft: ["Herkunft", (p) => G_TXT[p.herkunft] || ""], status: ["Stand", (p) => p.pruefstatus],
+    lb: ["LB", em], modell: ["Modell", sc], s2: ["S2", s2], mw: ["MWp", (p) => gMW(p) ?? -1], quartal: ["Quartal", (p) => gQuarter(p).replace("vor 2020", "0000")],
+    reg: ["Register", (p) => gReg(p)?.mwp ?? -1], name: ["Name", (p) => p.quellen?.osm_name || ""],
+    _sc: sc, _em: em, _s2: s2,
+  };
+}
+function gFiltered() {
+  const v = gView(), f = v.f, mw0 = parseFloat(f.mw0), mw1 = parseFloat(f.mw1);
+  return (S.gFc?.features || []).filter(({ properties: p }) => {
+    const q = gQuarter(p).replace("vor 2020", "0000"), m = gMW(p);
+    if (f.q0 && (!q || q < f.q0)) return false;
+    if (f.q1 && (!q || q > f.q1)) return false;
+    if (!isNaN(mw0) && (m == null || m < mw0)) return false;
+    if (!isNaN(mw1) && (m == null || m > mw1)) return false;
+    if (f.typ && (p.typ || "unbekannt") !== f.typ) return false;
+    if (f.cls && gCls(p) !== f.cls) return false;
+    if (f.reg === "mit" && !gReg(p)) return false;
+    if (f.reg === "ohne" && gReg(p)) return false;
+    if (f.reg === "abw" && !(Math.abs(gRegDiff(p) ?? 0) > 0.4)) return false;
+    return true;
+  });
+}
+function gGroupRows(cand, key) {
+  const fn = G_GROUPS[key][1], g = new Map();
+  for (const { properties: p } of cand) {
+    const k = fn(p), e = g.get(k) || { k, n: 0, ha: 0, mw: 0, unpl: 0, reg: 0, regmw: 0 };
+    e.n++; e.ha += p.flaeche_zaun_m2 / 1e4;
+    if (gUnpl(p)) e.unpl++; else e.mw += gMW(p) || 0;
+    const r = gReg(p); if (r) { e.reg++; e.regmw += r.mwp; }
+    g.set(k, e);
+  }
+  const rows = [...g.values()];
+  const chrono = key === "jahr" || key === "quartal";
+  rows.sort(chrono ? (a, b) => String(a.k).replace("vor 2020", "0000").localeCompare(String(b.k).replace("vor 2020", "0000"))
+    : key === "klasse" ? (a, b) => G_CLS.findIndex((c) => c[1] === a.k) - G_CLS.findIndex((c) => c[1] === b.k) : (a, b) => b.mw - a.mw);
+  return rows;
+}
+function renderGroundList() {
+  const v = gView(), K = gSortKeys(), all = S.gFc?.features || [];
+  const quarters = [...new Set(all.map((f) => gQuarter(f.properties).replace("vor 2020", "0000")).filter(Boolean))].sort();
+  const qlab = (q) => q === "0000" ? "vor 2020" : q;
+  const types = [...new Set(all.map((f) => f.properties.typ || "unbekannt"))];
+  const sel = (id, title, opts, val) => `<select data-f="${id}" title="${esc(title)}">${opts.map(([k, l]) => `<option value="${esc(k)}"${String(val ?? "") === String(k) ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  const f = v.f;
+  const bar = `<div class="glistbar">` +
+    sel("q0", "Inbetriebnahme ab Quartal", [["", "Quartal ab"], ...quarters.map((q) => [q, qlab(q)])], f.q0) +
+    sel("q1", "Inbetriebnahme bis Quartal", [["", "bis"], ...quarters.map((q) => [q, qlab(q)])], f.q1) +
+    `<input data-f="mw0" type="number" min="0" step="0.5" placeholder="MWp ab" value="${esc(f.mw0 ?? "")}" title="geschätzte Leistung ab (MWp)">` +
+    `<input data-f="mw1" type="number" min="0" step="0.5" placeholder="bis" value="${esc(f.mw1 ?? "")}" title="geschätzte Leistung bis (MWp)">` +
+    sel("typ", "Anlagenart", [["", "jede Art"], ...types.map((t) => [t, G_TYPES[t] || t])], f.typ) +
+    sel("cls", "Größenklasse", [["", "jede Größe"], ...G_CLS.map((c) => [c[1], c[1]]), ["ohne Leistung", "ohne Leistung"]], f.cls) +
+    sel("reg", "Register (MaStR, in Polen MIOZE/Konzession über den Ort)", [["", "Register: alle"], ["mit", "mit Registereintrag"], ["ohne", "ohne Registereintrag"], ["abw", "Abweichung > 40 %"]], f.reg) +
+    sel("group", "gruppieren und summieren", [["", "nicht gruppieren"], ...Object.entries(G_GROUPS).map(([k, g]) => [k, "nach " + g[0]])], v.group) +
+    `<button class="secondary small" data-act="wide" title="Liste breiter oder schmaler">${v.wide ? "⇤ schmal" : "⇔ breit"}</button>` +
+    `<button class="secondary small" data-act="reset" title="Filter zurücksetzen">✕</button>` +
+    `<button class="secondary small" data-act="csv" title="gefilterte Liste als CSV herunterladen">CSV</button></div>`;
+  const cand = gFiltered();
+  const dir = v.dir;
+  cand.sort(v.sort === "auto" || !K[v.sort]
+    ? (a, b) => (S.gBlind ? (a.properties.quellen?.stichprobe?.nr ?? 1e9) - (b.properties.quellen?.stichprobe?.nr ?? 1e9)
+      : K._em(a.properties) - K._em(b.properties) || K._sc(b.properties) - K._sc(a.properties) || b.properties.flaeche_zaun_m2 - a.properties.flaeche_zaun_m2)
+    : (a, b) => { const x = K[v.sort][1](a.properties), y = K[v.sort][1](b.properties); return (x > y ? 1 : x < y ? -1 : 0) * dir; });
+  const plaus = cand.filter((f) => !gUnpl(f.properties));
+  const sumMW = plaus.reduce((a, f) => a + (gMW(f.properties) || 0), 0);
+  let html = bar + `<h3>${fmt(cand.length)} von ${fmt(all.length)} Flächen · ${fmt(cand.reduce((a, f) => a + f.properties.flaeche_zaun_m2, 0) / 1e4)} ha · ${fmt(sumMW, sumMW < 100 ? 1 : 0)} MWp` +
+    `${cand.length > plaus.length ? ` <span class="muted small">(${fmt(cand.length - plaus.length)} unplausibel, nicht summiert)</span>` : ""}</h3>`;
+  if (v.group && G_GROUPS[v.group]) {
+    const rows = gGroupRows(cand, v.group);
+    html += `<div class="gtbl"><table class="tbl gagg"><tr><th>${esc(G_GROUPS[v.group][0])}</th><th>Anzahl</th><th>ha</th><th title="Summe der Schätzung (Mitte), ohne unplausible">MWp</th><th title="Flächen mit Registereintrag (MaStR; Polen: MIOZE/Konzession)">mit Register</th><th title="Registerleistung; Polen AC × 1,2">MWp Register</th></tr>` +
+      rows.map((r) => `<tr class="click" data-g="${esc(r.k)}"><td>${esc(r.k)}</td><td>${fmt(r.n)}</td><td>${fmt(r.ha)}</td><td>${fmt(r.mw, r.mw < 100 ? 1 : 0)}${r.unpl ? ` <span class="muted small">+${r.unpl}?</span>` : ""}</td><td>${fmt(r.reg)}</td><td>${r.reg ? fmt(r.regmw, r.regmw < 100 ? 1 : 0) : "–"}</td></tr>`).join("") + `</table></div>`;
+  }
+  const th = (k, title) => `<th data-sort="${k}"${title ? ` title="${esc(title)}"` : ""} class="sortable${v.sort === k ? " on" : ""}">${esc(K[k][0])}${v.sort === k ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`;
+  const s2t = (p) => { const x = K._s2(p); return x < 0 ? "–" : Math.round(x * 100) + " %"; };
+  html += cand.length ? `<div class="gtbl"><table class="tbl"><tr>${th("ha")}${th("herkunft")}${th("status")}${th("lb", "Luftbild-Prüfung: Empfehlung")}${th("modell", "Nachprüf-Modell: Wahrscheinlichkeit PV (0–100)")}${th("s2", "zuletzt als PV erkannt (Sentinel-2)")}${th("mw", "geschätzte DC-Leistung (Mitte der Spanne)")}${th("quartal", "Inbetriebnahme (Register oder Rückschau)")}${th("reg", "Registerleistung MWp; Polen AC × 1,2")}${th("name")}</tr>` +
+    cand.slice(0, 500).map((fe) => { const p = fe.properties, q = p.quellen || {}, wc = q.worldcover_2021 || {}, sc = K._sc(p), r = gReg(p), d = gRegDiff(p);
       return `<tr class="click${p.id === S.gLast ? " sel" : ""}" data-id="${esc(p.id)}"><td>${fmt(p.flaeche_zaun_m2 / 1e4, 1)} ha</td><td>${esc(G_TXT[p.herkunft] || "")}</td>` +
-        `<td>${esc(G_STATUS[p.pruefstatus] || p.pruefstatus)}</td><td>${S.gBlind ? "#" + nr(p) : G_EMP_ICON[p.quellen?.feinpruefung?.empfehlung] || ""}</td><td>${S.gBlind ? "·" : sc(p) < 0 ? "–" : `<b style="color:${sc(p) >= (p.quellen.nachpruefung.schwelle ?? 0.8) ? "var(--ok)" : sc(p) < 0.1 ? "var(--bad)" : "inherit"}">${Math.round(sc(p) * 100)}</b>`}</td><td>${S.gBlind ? "·" : s2(p)}</td><td>${p.kwp_min == null ? "–" : fmt((p.kwp_min + p.kwp_max) / 2000, 1)}</td><td>${esc(q.osm_name || Object.keys(wc).join(", "))}</td></tr>`; }).join("") + "</table>"
+        `<td>${esc(G_STATUS[p.pruefstatus] || p.pruefstatus)}</td><td>${S.gBlind ? "#" + (q.stichprobe?.nr ?? "") : G_EMP_ICON[q.feinpruefung?.empfehlung] || ""}</td>` +
+        `<td>${S.gBlind ? "·" : sc < 0 ? "–" : `<b style="color:${sc >= (q.nachpruefung.schwelle ?? 0.8) ? "var(--ok)" : sc < 0.1 ? "var(--bad)" : "inherit"}">${Math.round(sc * 100)}</b>`}</td>` +
+        `<td>${S.gBlind ? "·" : s2t(p)}</td><td${gUnpl(p) ? ' class="bad" title="Leistung unplausibel, nicht summiert"' : ""}>${S.gBlind || gMW(p) == null ? "–" : fmt(gMW(p), 1)}</td>` +
+        `<td>${S.gBlind ? "·" : esc(gQuarter(p) || "–")}${p.bau_vorlaeufig && !S.gBlind ? "*" : ""}</td>` +
+        `<td${d != null && Math.abs(d) > 0.4 ? ' class="warn"' : ""} title="${r ? esc(r.src) + (d != null ? `, Schätzung ${d > 0 ? "+" : ""}${Math.round(d * 100)} %` : "") : ""}">${S.gBlind || !r ? "–" : fmt(r.mwp, 1)}</td>` +
+        `<td>${esc(q.osm_name || Object.keys(wc).join(", "))}</td></tr>`; }).join("") + "</table></div>" +
+      (cand.length > 500 ? `<p class="hint">${fmt(cand.length - 500)} weitere – Filter oder Sortierung nutzen, oder CSV.</p>` : "")
     : `<p class="hint">Keine Flächen in dieser Auswahl.</p>`;
-  $$("#g-list tr.click").forEach((tr) => tr.onclick = () => {
+  $("#g-list").innerHTML = html;
+  document.body.classList.toggle("panel-wide", !!v.wide);
+  const box = $("#g-list");
+  box.querySelector('[data-act="wide"]').onclick = () => { v.wide = !v.wide; gSaveView(); renderGroundList(); setTimeout(() => map.invalidateSize(), 220); };
+  box.querySelectorAll("[data-f]").forEach((el) => el.onchange = () => {
+    if (el.dataset.f === "group") v.group = el.value; else v.f[el.dataset.f] = el.value;
+    gSaveView(); renderGroundList();
+  });
+  box.querySelector('[data-act="reset"]').onclick = () => { v.f = {}; v.group = ""; v.sort = "auto"; gSaveView(); renderGroundList(); };
+  box.querySelector('[data-act="csv"]').onclick = () => gCsv(cand);
+  box.querySelectorAll("th.sortable").forEach((el) => el.onclick = () => {
+    const k = el.dataset.sort;
+    if (v.sort === k) v.dir = -v.dir; else { v.sort = k; v.dir = ["herkunft", "status", "name", "quartal"].includes(k) ? 1 : -1; }
+    gSaveView(); renderGroundList();
+  });
+  box.querySelectorAll("table.gagg tr.click").forEach((tr) => tr.onclick = () => {          // a group row filters to that group
+    const k = tr.dataset.g, g = v.group;
+    if (g === "quartal" || g === "jahr") {
+      const qs = quarters.filter((q) => (g === "quartal" ? qlab(q) === k : (q === "0000" ? "vor 2020" : q.slice(0, 4)) === k));
+      if (qs.length) { v.f.q0 = qs[0]; v.f.q1 = qs.at(-1); }
+    } else if (g === "art") v.f.typ = Object.keys(G_TYPES).find((t) => G_TYPES[t] === k) || k;
+    else if (g === "klasse") v.f.cls = k;
+    else if (g === "register") v.f.reg = k === "ohne Register" ? "ohne" : k.startsWith("Register, Abw") ? "abw" : "mit";
+    else { toast("Für diese Gruppe oben Region, Herkunft oder Prüfstand wählen"); return; }
+    v.group = ""; gSaveView(); renderGroundList();
+  });
+  box.querySelectorAll("table:not(.gagg) tr.click").forEach((tr) => tr.onclick = () => {
     const l = groundLayer.getLayers().find((x) => x.feature.properties.id === tr.dataset.id);
     S.gLast = tr.dataset.id;
     $$("#g-list tr.sel").forEach((x) => x.classList.remove("sel")); tr.classList.add("sel");
     if (l) openGroundDock(tr.dataset.id, true);
   });
-  if (fit && !keepView && groundLayer.getLayers().length) map.fitBounds(groundLayer.getBounds(), { maxZoom: 15 });
-  groundOrtho();
+}
+function gCsv(cand) {
+  const head = ["id", "region", "herkunft", "pruefstatus", "typ", "flaeche_ha", "mwp_min", "mwp_max", "unplausibel", "quartal", "vorlaeufig",
+    "register", "register_mwp", "abweichung", "lon", "lat", "name"];
+  const cell = (x) => x == null ? "" : /[",;\n]/.test(String(x)) ? `"${String(x).replace(/"/g, '""')}"` : String(x);
+  const rows = cand.map(({ properties: p }) => {
+    const l = groundLayer.getLayers().find((x) => x.feature.properties.id === p.id), c = l ? l.getBounds().getCenter() : null, r = gReg(p), d = gRegDiff(p);
+    return [p.id, p.region, p.herkunft, p.pruefstatus, p.typ, (p.flaeche_zaun_m2 / 1e4).toFixed(2), p.kwp_min != null ? (p.kwp_min / 1000).toFixed(2) : "",
+      p.kwp_max != null ? (p.kwp_max / 1000).toFixed(2) : "", gUnpl(p) ? 1 : 0, gQuarter(p), p.bau_vorlaeufig ? 1 : 0, r?.src, r ? r.mwp.toFixed(2) : "",
+      d != null ? d.toFixed(3) : "", c ? c.lng.toFixed(5) : "", c ? c.lat.toFixed(5) : "", p.quellen?.osm_name].map(cell).join(",");
+  });
+  const blob = new Blob(["\ufeff" + head.join(",") + "\n" + rows.join("\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = `freiflaechen-${$("#g-region").value.replace("*", "alle")}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 function groundOrtho() {
   // background of the ground tab: official orthophoto of the source covering the map centre (country of the region first,
@@ -499,7 +647,8 @@ async function loadOpeneo() {
 async function initGround() {
   if (!S.gRegions) {
     S.gRegions = await api("/api/ground/regions");
-    $("#g-region").innerHTML = Object.entries(S.gRegions.regions).map(([k, r]) => `<option value="${esc(k)}"${k === S.gRegions.pilot ? " selected" : ""}>${esc(r.name)} (${esc(r.cc)})</option>`).join("");
+    $("#g-region").innerHTML = `<option value="*">alle Regionen</option>` +
+      Object.entries(S.gRegions.regions).map(([k, r]) => `<option value="${esc(k)}"${k === S.gRegions.pilot ? " selected" : ""}>${esc(r.name)} (${esc(r.cc)})</option>`).join("");
     const d = new Date(); d.setMonth(d.getMonth() - 1); $("#g-month").value = d.toISOString().slice(0, 7);
     ["#g-region", "#g-filter", "#g-status", "#g-register"].forEach((q) => $(q).onchange = () => loadGround(q === "#g-region"));
     $("#g-next").onclick = groundNext;
