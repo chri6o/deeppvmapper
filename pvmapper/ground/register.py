@@ -353,6 +353,23 @@ def gaps(con, region: str, radius_m: float = 3000, min_kw: float = 500) -> list[
             for o, x, y, n, kw, b in rows]
 
 
+def get_retry(session, url: str, timeout: float = 180, tries: int = 4, wait: float = 15, sleep=None):
+    """GET with a few retries and growing pauses: the URE server drops connections now and then (SSL EOF at 02:33 on
+    24.12.2026 failed all 16 Polish register jobs at once)"""
+    import time
+    sleep = sleep or time.sleep
+    for k in range(tries):
+        try:
+            r = session.get(url, headers={"User-Agent": UA}, timeout=timeout)
+            if r.status_code < 500:
+                return r
+        except requests.RequestException:
+            if k == tries - 1:
+                raise
+        sleep(wait * (k + 1))
+    return r
+
+
 # -- generation licences > 1 MW (PL) -------------------------------------------------------------------------------------
 
 _WOJ = r"wojew[oó]dztw\w*\s+([a-ząćęłńóśźż]+(?:\s*[–-]\s*[a-ząćęłńóśźż]+)?)"
@@ -406,16 +423,16 @@ def pdf_text(path: str) -> str:
     return "\n".join((p.extract_text() or "") for p in PdfReader(path).pages[:4])
 
 
-def koncesje(cache: str, log=print, session=None, pause: float = 0.7) -> list[dict]:
+def koncesje(cache: str, log=print, session=None, pause: float = 1.5) -> list[dict]:
     """all generation licences with their PV plants, PDFs and parsed plants cached in `cache` (only new decisions are
     fetched, one at a time); one entry per plant: licence fields + koncesja_plants()"""
     import time
     os.makedirs(os.path.join(cache, "pdf"), exist_ok=True)
     s = session or requests.Session()
-    lst = s.get(KONCESJE_URL, headers={"User-Agent": UA}, timeout=180).json()
+    lst = get_retry(s, KONCESJE_URL).json()
     pj = os.path.join(cache, "koncesje_parsed.json")
     parsed = json.load(open(pj)) if os.path.exists(pj) else {}
-    new = 0
+    new = failed = 0
     for x in lst:
         u = x.get("plik")
         if not u:
@@ -425,9 +442,18 @@ def koncesje(cache: str, log=print, session=None, pause: float = 0.7) -> list[di
             continue
         f = os.path.join(cache, "pdf", key + ".pdf")
         if not os.path.exists(f):
-            r = s.get(u, headers={"User-Agent": UA}, timeout=120)
-            if r.status_code != 200:
+            if failed >= 20:                                            # server unwell: keep what we have, next run goes on
                 continue
+            try:
+                r = get_retry(s, u, timeout=120, tries=3)
+            except requests.RequestException as e:
+                failed += 1
+                log(f"Konzession {x.get('dkn')}: Bescheid nicht geladen ({type(e).__name__}) – nächster Lauf versucht es wieder")
+                continue
+            if r.status_code != 200:
+                failed += 1
+                continue
+            failed = 0
             open(f, "wb").write(r.content)
             new += 1
             time.sleep(pause)
@@ -508,7 +534,7 @@ def run(job, cfg: dict):
     pbf = inventory.region_pbf(d)
     out: dict = {"region": key}
     if reg.get("register") == "mioze":
-        r = requests.get(MIOZE_URL, headers={"User-Agent": UA}, timeout=180)
+        r = get_retry(requests.Session(), MIOZE_URL)
         r.raise_for_status()
         units = parse_mioze(r.content, reg["register_area"])
         if not pbf:

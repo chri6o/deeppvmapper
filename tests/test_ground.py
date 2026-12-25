@@ -573,6 +573,25 @@ def test_koncesja_plants_from_decision_text():
     assert [x["unit_id"] for x in u] == ["K7-2"] and u[0]["netto_kw"] == pytest.approx(4998) and u[0]["start_date"] == "2024-03-01"
 
 
+
+def test_register_get_retry_survives_dropped_connection():
+    """the URE server dropped connections (SSL EOF, 24.12.2026): a few retries instead of a failed job"""
+    calls = []
+
+    class S:
+        def get(self, url, headers=None, timeout=None):
+            calls.append(url)
+            if len(calls) < 3:
+                raise requests.exceptions.SSLError("EOF occurred in violation of protocol")
+            return type("R", (), {"status_code": 200})()
+    import requests
+    r = greg.get_retry(S(), "https://example.invalid/x", sleep=lambda s: None)
+    assert r.status_code == 200 and len(calls) == 3
+    with pytest.raises(requests.RequestException):
+        greg.get_retry(type("S2", (), {"get": lambda self, *a, **k: (_ for _ in ()).throw(requests.ConnectionError("x"))})(),
+                       "https://example.invalid/y", tries=2, sleep=lambda s: None)
+
+
 def test_register_match_by_place(con):
     """a place with exactly one area nearby gets its units; a place with two areas stays open (no guessing)"""
     store.upsert(con, [_row("ff-pl-TEST-a", region="pl", geom_zaun=sq(17.0, 52.0, 100), kwp_min=1500, kwp_max=2500),
