@@ -355,12 +355,18 @@ def gaps(con, region: str, radius_m: float = 3000, min_kw: float = 500) -> list[
 
 def get_retry(session, url: str, timeout: float = 180, tries: int = 4, wait: float = 15, sleep=None):
     """GET with a few retries and growing pauses: the URE server drops connections now and then (SSL EOF at 02:33 on
-    24.12.2026 failed all 16 Polish register jobs at once)"""
+    24.12.2026 failed all 16 Polish register jobs at once) and answers 429 when asked too often (25.12.2026); then we wait
+    as long as it says (Retry-After, at most 10 minutes) or at least 2 minutes"""
     import time
     sleep = sleep or time.sleep
+    r = None
     for k in range(tries):
         try:
             r = session.get(url, headers={"User-Agent": UA}, timeout=timeout)
+            if r.status_code == 429:
+                ra = (r.headers or {}).get("Retry-After")
+                sleep(min(float(ra), 600) if ra and str(ra).isdigit() else 120 * (k + 1))
+                continue
             if r.status_code < 500:
                 return r
         except requests.RequestException:
@@ -368,6 +374,21 @@ def get_retry(session, url: str, timeout: float = 180, tries: int = 4, wait: flo
                 raise
         sleep(wait * (k + 1))
     return r
+
+
+def cached_get(cache: str, name: str, url: str, max_age_h: float = 20, session=None, get=None) -> bytes:
+    """a whole-register download shared by all regions of one run: 16 voivodeship jobs asking for the same MIOZE file
+    within minutes made the URE server answer 429 (25.12.2026)"""
+    import time
+    os.makedirs(cache, exist_ok=True)
+    f = os.path.join(cache, name)
+    if os.path.exists(f) and time.time() - os.path.getmtime(f) < max_age_h * 3600:
+        return open(f, "rb").read()
+    r = (get or get_retry)(session or requests.Session(), url)
+    r.raise_for_status()
+    open(f + ".part", "wb").write(r.content)
+    os.replace(f + ".part", f)
+    return r.content
 
 
 # -- generation licences > 1 MW (PL) -------------------------------------------------------------------------------------
@@ -423,13 +444,13 @@ def pdf_text(path: str) -> str:
     return "\n".join((p.extract_text() or "") for p in PdfReader(path).pages[:4])
 
 
-def koncesje(cache: str, log=print, session=None, pause: float = 1.5) -> list[dict]:
+def koncesje(cache: str, log=print, session=None, pause: float = 3) -> list[dict]:
     """all generation licences with their PV plants, PDFs and parsed plants cached in `cache` (only new decisions are
     fetched, one at a time); one entry per plant: licence fields + koncesja_plants()"""
     import time
     os.makedirs(os.path.join(cache, "pdf"), exist_ok=True)
     s = session or requests.Session()
-    lst = get_retry(s, KONCESJE_URL).json()
+    lst = json.loads(cached_get(cache, "koncesje.json", KONCESJE_URL, session=s))
     pj = os.path.join(cache, "koncesje_parsed.json")
     parsed = json.load(open(pj)) if os.path.exists(pj) else {}
     new = failed = 0
@@ -454,7 +475,8 @@ def koncesje(cache: str, log=print, session=None, pause: float = 1.5) -> list[di
                 failed += 1
                 continue
             failed = 0
-            open(f, "wb").write(r.content)
+            open(f + ".part", "wb").write(r.content)
+            os.replace(f + ".part", f)
             new += 1
             time.sleep(pause)
         try:
@@ -534,9 +556,7 @@ def run(job, cfg: dict):
     pbf = inventory.region_pbf(d)
     out: dict = {"region": key}
     if reg.get("register") == "mioze":
-        r = get_retry(requests.Session(), MIOZE_URL)
-        r.raise_for_status()
-        units = parse_mioze(r.content, reg["register_area"])
+        units = parse_mioze(cached_get(os.path.join(os.path.dirname(d), "ure"), "mioze.xml", MIOZE_URL), reg["register_area"])
         if not pbf:
             raise RuntimeError("Erst den Ausgangsbestand laden (OSM-Auszug fehlt).")
         pl = places(pbf, d)

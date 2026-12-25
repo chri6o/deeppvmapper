@@ -593,6 +593,28 @@ def test_register_get_retry_survives_dropped_connection():
                        "https://example.invalid/y", tries=2, sleep=lambda s: None)
 
 
+
+def test_register_429_waits_and_download_is_shared(tmp_path):
+    """URE answered 429 when 16 jobs fetched MIOZE within minutes (25.12.2026): wait as told, and fetch the file once per day"""
+    waits, codes = [], [429, 200]
+
+    class R:
+        def __init__(self, c):
+            self.status_code, self.headers, self.content = c, {"Retry-After": "30"}, b"<x/>"
+
+        def raise_for_status(self):
+            pass
+
+    class S:
+        def get(self, url, headers=None, timeout=None):
+            return R(codes.pop(0))
+    r = greg.get_retry(S(), "https://example.invalid/x", sleep=waits.append)
+    assert r.status_code == 200 and waits == [30.0]
+    n = []
+    get = lambda s, u: (n.append(u), R(200))[1]
+    assert greg.cached_get(str(tmp_path), "m.xml", "u", get=get) == b"<x/>"
+    assert greg.cached_get(str(tmp_path), "m.xml", "u", get=get) == b"<x/>" and len(n) == 1
+
 def test_register_match_by_place(con):
     """a place with exactly one area nearby gets its units; a place with two areas stays open (no guessing)"""
     store.upsert(con, [_row("ff-pl-TEST-a", region="pl", geom_zaun=sq(17.0, 52.0, 100), kwp_min=1500, kwp_max=2500),
