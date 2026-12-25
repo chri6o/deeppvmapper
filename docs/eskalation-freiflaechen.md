@@ -1,0 +1,76 @@
+# Freiflächen: Eskalationsstrategie für Erkennung, Leistung und Quartalsdaten
+
+Stand 25.12.2026. Ziel: möglichst genaue Funde, Leistungen und Zubau je Quartal aus den verfügbaren Daten, mit so wenig
+Handprüfung wie möglich. Jede Fläche durchläuft die Stufen nur so weit, bis ihr Ergebnis sicher genug ist; teure Stufen
+(Luftbild, Handprüfung) bekommen nur, was die billigen nicht entscheiden können.
+
+## Entscheidungen (Christoph, 25.12.2026)
+
+- Reihenfolge: erst diese Strategie und die filterbare Ergebnisliste, dann die Trainings (Leistungsmodell aus Luftbildern,
+  Erkennungs-Training Sentinel-2 + Radar).
+- Trainingsbeispiele für die Erkennung: MaStR-Einheiten mit Koordinaten, luftbild-bestätigte Flächen, Handprüfungen
+  (Verworfene als Gegenbeispiele) und zusätzlich die polnischen Register (MIOZE, Konzessionen; über den Ort zugeordnet,
+  daher mit geringerem Gewicht).
+- Neue Modelle werden automatisch übernommen, wenn sie in der Kreuzvalidierung messbar besser sind als das bisherige;
+  sonst bleibt das alte, und der Lauf berichtet.
+- Ergebnisliste: Gruppieren und Summieren nach Region, Quartal/Jahr, Prüfstatus, Herkunft, Größenklasse, Anlagenart und
+  Register-Zuordnung.
+
+## Stufen
+
+| Stufe | Daten | Liefert | Kosten | Gemessene Güte |
+| --- | --- | --- | --- | --- |
+| 0 Bestand | OSM, TZ-SAM, MaStR (DE), URE-Register (PL) | bekannte Anlagen, Leistung, Datum | gering | Register: Leistung exakt, Ort in PL nur Gemeinde |
+| 1 Grobsuche | Sentinel-2 je Quartal, Kette „2 von 3“ (Eurac, EarthPV, eigenes Modell) | neue Kandidaten | 3–4 min je Kachel | Wielkopolskie: 98 % der geprüften Funde echt |
+| 2 Radar | Sentinel-1 VV/VH, Kontrast zum Umfeld und zum eigenen Anfang | Bestätigung bei Wolken, Bauart-Hinweis | gering | VV-Kontrast ≤ −1,5 dB typisch für Modulfelder |
+| 3 Register-Abgleich | MaStR-Koordinaten, PL über den Ort | Bestätigung, Leistung, Inbetriebnahme | gering | BB: zugeordnete Leistung −2 % zur Summe |
+| 4 Luftbild | amtliche Orthofotos (nur Ausschnitte) | Existenz (Feinprüfung), Modulfläche, Bauart | GPU, je Fläche Sekunden | Modulfläche → Leistung ±19 % je Anlage, Summe +1 % |
+| 5 Erweiterung | Sentinel-2/-1 je Pixel | ganzes Modulfeld statt Kern | gering | lernt aus jeder Korrektur |
+| 6 Rückschau | Sentinel-2 + Radar je Quartal seit 2019 | Bau- und Inbetriebnahme-Quartal | gering je Anlage | ±1 Quartal 63 %, ±2 Quartale 80 %, vor 2020 93 % |
+| 7 Handprüfung | Prüfdialog mit allen Belegen | endgültige Entscheidung, Trainingsbeispiel | Zeit | Referenz |
+
+## Wann eine Fläche eskaliert
+
+Eine Fläche gilt als **sicher**, wenn mindestens zwei unabhängige Belege übereinstimmen: Kette und Radar, Kette und Register,
+oder Luftbild nach dem Bau. Sonst geht sie eine Stufe weiter:
+
+1. **Kette ja, Radar untypisch, kein Register** → Luftbild-Feinprüfung, falls ein Bild nach dem Baubeginn existiert;
+   sonst „vorläufig“ und Neubewertung im nächsten Quartal.
+2. **Register vorhanden, Kette nein** → gezielte Suche mit niedrigerer Schwelle im Umkreis des Registerorts (Lücke der Suche
+   oder kleine Anlage); bleibt nichts, wird der Eintrag als „nicht sichtbar“ geführt.
+3. **Luftbild zeigt keine Module, obwohl die Anlage laut Rückschau vor dem Bild gebaut ist** → Handprüfung; häufigster Grund
+   sind helle oder Dünnschicht-Module (für das Training vorgemerkt).
+4. **Leistung unplausibel** (außerhalb 0,2–2,0 MWp/ha) oder Schätzung und Register weichen um mehr als 40 % ab → Handprüfung,
+   nach Leistung sortiert.
+5. **Handprüfung** bekommt nur, was danach offen ist, sortiert nach Leistung × Unsicherheit: große unsichere Flächen zuerst.
+
+## Der aktuelle Rand
+
+Für die jüngsten ein bis zwei Quartale fehlen meist Luftbild und Registereintrag (Eintrag und Bildflug hinken nach). Dort gilt:
+
+- **Erkennung:** Kette plus Radar; Radar zählt hier stärker, weil Wolken im Winter Sentinel-2 oft ausfallen lassen.
+  Ein Fund im jüngsten Quartal ist „vorläufig“, bis ihn das nächste Quartal bestätigt (Bau abgeschlossen statt Baustelle).
+- **Leistung:** Satellitenfläche × kalibrierte Dichte (Methode „s2_kalibriert“). Sie liegt in Brandenburg derzeit 25 % zu
+  niedrig; das Leistungsmodell lernt die Korrektur aus Anlagen, die ein Jahr später Luftbild und Register haben.
+- **Datum:** Rückschau mit Schwanz am Rand; Inbetriebnahme geschätzt mit dem gemessenen Versatz von einem Quartal.
+- **Nachlauf:** Jedes neue Quartal bewertet die vorläufigen Funde neu; sobald Register oder Luftbild kommen, ersetzen sie die
+  Schätzung, und der Unterschied fließt als Trainingsbeispiel zurück.
+
+## Quartalsdaten
+
+Zubau je Quartal = Summe der Leistung nach Inbetriebnahme-Quartal (Register, sonst Rückschau), mit Spanne aus den
+Leistungsspannen. Ältere Quartale stützen sich zunehmend auf Register und Luftbild, die jüngsten auf Satellit und Radar;
+jede Zahl trägt ihre Methode. Funde mit unplausibler Leistung werden gezählt, aber nicht summiert.
+
+## Automatischer Trainingskreislauf
+
+Monatlich nach dem Suchlauf, ohne Handgriff:
+
+1. **Beispiele sammeln:** Register (MaStR mit Koordinaten voll, PL-Ortszuordnung mit halbem Gewicht), luftbild-bestätigte
+   Flächen, Handprüfungen; Verworfene als harte Gegenbeispiele.
+2. **Modelle neu trainieren:** eigenes Erkennungsmodell (Sentinel-2 + Radar, Schwellen der Kette), Rückschau,
+   Leistungsmodell aus Luftbildern, Erweiterung.
+3. **Prüfen:** Kreuzvalidierung nach Anlagen gruppiert, eine Region zurückgehalten; Vergleich mit dem bisherigen Modell auf
+   denselben Daten.
+4. **Übernehmen** nur bei messbarer Verbesserung (Erkennung: F1 und Trefferquote bei gleicher Fehlfundquote; Leistung:
+   mittlerer absoluter Fehler; Datierung: Anteil ±1 Quartal). Bericht im Auftragsprotokoll, Modelle versioniert.
