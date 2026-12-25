@@ -73,6 +73,43 @@ def label_geoms(con, bbox: list, start: str) -> tuple[list, list]:
     return [wkb.loads(bytes(r[0])) for r in pos], [wkb.loads(bytes(r[0])) for r in neg]
 
 
+def label_geoms_v3(con, bbox: list, start: str, end: str) -> tuple[list, list, list, list]:
+    """v3 labels (decisions Christoph, 25.12.2026): besides v2's plants, areas with a MaStR unit commissioned by the window's
+    end, areas whose orthophoto shows the modules (built before the window), and – softer, weight 0.5 – areas matched by place
+    to a Polish register entry (MIOZE, licence). Recent plants (built in the year before the window) are returned separately
+    and weigh double: the current edge is where the search has to get better. Returns (pos, neg, soft, recent)."""
+    from shapely import wkb
+    from . import history_q
+    history_q.schema(con)
+    env = "ST_MakeEnvelope(%s, %s, %s, %s, 4326)"
+    s0, e0 = start[:7], end[:7]
+    y1 = f"{int(s0[:4]) - 1}{s0[4:]}"
+    built = "(q.vor_2020 OR q.bau_quartal <= %s)"
+    rows = con.execute(f"""
+      SELECT ST_AsBinary(f.geom_zaun),
+             (f.herkunft IN ('bestand_osm', 'bestand_tzsam') OR f.pruefstatus IN ('manuell_geprueft', 'gegenprobe_bestaetigt')
+              OR EXISTS (SELECT 1 FROM ground_register_match m JOIN ground_register r USING (source, unit_id)
+                         WHERE m.fid = f.id AND r.source = 'mastr' AND (r.start_date IS NULL OR r.start_date <= %s::date))
+              OR ((f.quellen->'luftbild_modul'->>'genutzt')::boolean AND (f.quellen->'luftbild_modul'->>'anteil')::float >= 0.2
+                  AND {built})) AS sure,
+             EXISTS (SELECT 1 FROM ground_register_match m JOIN ground_register r USING (source, unit_id)
+                     WHERE m.fid = f.id AND r.source IN ('mioze', 'koncesja') AND (r.start_date IS NULL OR r.start_date <= %s::date)) AS soft,
+             COALESCE(q.bau_quartal >= %s AND q.bau_quartal <= %s, false) AS recent
+      FROM freiflaeche f LEFT JOIN ground_history_q q ON q.fid = f.id
+      WHERE f.geom_zaun && {env} AND f.pruefstatus <> 'verworfen' AND f.id NOT LIKE '%%#%%'""",
+                       [end[:10], s0, end[:10], y1, s0] + bbox).fetchall()
+    pos = [wkb.loads(bytes(g)) for g, sure, soft, rec in rows if sure and not rec]
+    recent = [wkb.loads(bytes(g)) for g, sure, soft, rec in rows if sure and rec]
+    soft = [wkb.loads(bytes(g)) for g, sure, soft, rec in rows if soft and not sure]
+    grw = con.execute(f"SELECT ST_AsBinary(geom) FROM ground_grw WHERE geom && {env} AND (jahr < %s OR jahr = %s AND quartal < %s)",
+                      bbox + [int(start[:4]), int(start[:4]), (int(start[5:7]) - 1) // 3 + 1]).fetchall()
+    pos += [wkb.loads(bytes(r[0])) for r in grw]
+    neg = con.execute(f"""
+      SELECT ST_AsBinary(geom_zaun) FROM freiflaeche
+      WHERE geom_zaun && {env} AND pruefstatus = 'verworfen' AND verwurf_grund LIKE 'manuell:%%'""", bbox).fetchall()
+    return pos, [wkb.loads(bytes(r[0])) for r in neg], soft, recent
+
+
 def rasterize(geoms: list, g: dict, buffer_m: float = 0) -> np.ndarray:
     from rasterio.features import rasterize as rz
     from .. import geo
@@ -87,10 +124,16 @@ def rasterize(geoms: list, g: dict, buffer_m: float = 0) -> np.ndarray:
 
 
 def label_raster(con, g: dict, bbox: list, start: str, eurac_pv: np.ndarray | None = None,
-                 wc: np.ndarray | None = None) -> np.ndarray:
+                 wc: np.ndarray | None = None, end: str | None = None, version: str = "v2") -> np.ndarray:
     """per pixel: 1 PV, 0 not PV, 2 hand-rejected find, 3 ring (60–300 m around a plant), 4 Eurac find without a known plant
-    (its typical false alarms: halls, car parks, greenhouses …), 5 built-up or water (WorldCover 50/80), 255 ignore"""
-    pos, neg = label_geoms(con, bbox, start)
+    (its typical false alarms: halls, car parks, greenhouses …), 5 built-up or water (WorldCover 50/80), 6 PV by a Polish
+    register only (v3, weight 0.5), 7 PV built in the year before the window (v3, weight 2), 255 ignore"""
+    soft = recent = []
+    if version >= "v3":
+        pos, neg, soft, recent = label_geoms_v3(con, bbox, start, end or start)
+        pos = pos + recent
+    else:
+        pos, neg = label_geoms(con, bbox, start)
     p = rasterize(pos, g)
     near = rasterize(pos, g, 60)
     ring = rasterize(pos, g, 300) & ~near
@@ -104,15 +147,20 @@ def label_raster(con, g: dict, bbox: list, start: str, eurac_pv: np.ndarray | No
     lab[hard] = 2
     lab[near & ~p] = 255
     lab[p] = 1
+    if soft:
+        sp = rasterize(soft, g)
+        lab[sp & ~p] = 6
+    if recent:
+        lab[rasterize(recent, g)] = 7
     return lab
 
 
 def sample(feat: np.ndarray, lab: np.ndarray, rng, n_pos=30000, n_hard=20000, n_ring=20000, n_rand=100000,
-           n_eurac=30000, n_built=30000):
+           n_eurac=30000, n_built=30000, n_soft=15000, n_recent=20000):
     """rows (X, y, kind) of one tile; random negatives outnumber the rest so the model sees the usual landscape"""
     valid = np.isfinite(feat[len(S2_FEATURES)]) | np.isfinite(feat[0])
     rows = []
-    for kind, n in ((1, n_pos), (2, n_hard), (3, n_ring), (4, n_eurac), (5, n_built), (0, n_rand)):
+    for kind, n in ((1, n_pos), (2, n_hard), (3, n_ring), (4, n_eurac), (5, n_built), (6, n_soft), (7, n_recent), (0, n_rand)):
         idx = np.flatnonzero((lab.ravel() == kind) & valid.ravel())
         if len(idx) > n:
             idx = rng.choice(idx, n, replace=False)
@@ -120,7 +168,7 @@ def sample(feat: np.ndarray, lab: np.ndarray, rng, n_pos=30000, n_hard=20000, n_
     idx = np.concatenate([r[0] for r in rows])
     kind = np.concatenate([np.full(len(r[0]), r[1], np.uint8) for r in rows])
     X = feat.reshape(feat.shape[0], -1)[:, idx].T.astype(np.float32)
-    return X, (kind == 1).astype(np.uint8), kind
+    return X, np.isin(kind, (1, 6, 7)).astype(np.uint8), kind
 
 
 def pick_tiles(con, region: str, ts: list[dict], n_pv: int, n_rand: int, seed: int = 0,
@@ -145,6 +193,30 @@ def pick_tiles(con, region: str, ts: list[dict], n_pv: int, n_rand: int, seed: i
 # -- model -------------------------------------------------------------------------------------------------------------
 
 _models: dict[str, object] = {}
+
+
+KETTE_ACTIVE = "kette_aktiv.json"
+DEFAULT_KETTE = "grob-s1s2-v2-2026-12-05.joblib"
+
+
+def active_kette(cfg: dict) -> str:
+    """the own model the chain uses: the one the last gate adopted (kette_aktiv.json), else the configured one"""
+    try:
+        d = model_dir(cfg)
+        a = json.load(open(os.path.join(d, KETTE_ACTIVE)))
+        if os.path.exists(os.path.join(d, a["kette"])):
+            return a["kette"]
+    except (OSError, ValueError, KeyError):
+        pass
+    return cfg.get("ground_kette_model") or DEFAULT_KETTE
+
+
+def gate_decision(new: dict, old: dict) -> bool:
+    """adopt the new chain model only if it is measurably better on the held-out region (decision Christoph, 25.12.2026):
+    ≥ 1 point more plants found without more than 5 % extra false finds, or as many plants with ≥ 10 % fewer false finds"""
+    rn, ro = new["gefunden"] / max(new["anlagen"], 1), old["gefunden"] / max(old["anlagen"], 1)
+    fn, fo = new["fehlfunde"], old["fehlfunde"]
+    return bool((rn >= ro + 0.01 and fn <= fo * 1.05) or (rn >= ro - 0.005 and fn <= fo * 0.9))
 
 
 def model_dir(cfg: dict) -> str:
@@ -197,6 +269,8 @@ def train(X: np.ndarray, y: np.ndarray, kind: np.ndarray, groups: np.ndarray, se
     w = np.where(y == 1, 0.5 / max(y.mean(), 1e-6), 0.5 / max(1 - y.mean(), 1e-6))
     w[kind == 2] *= 3                                                    # hand-rejected look-alikes count more
     w[kind == 4] *= 2                                                    # Eurac's false alarms (a few are unlabelled PV)
+    w[kind == 6] *= 0.5                                                  # Polish register by place only (v3)
+    w[kind == 7] *= 2                                                    # built in the year before the window: the edge (v3)
     val = np.array([int(hashlib.md5(str(t).encode()).hexdigest(), 16) % 5 == 0 for t in groups])
     clf = HistGradientBoostingClassifier(max_iter=500, learning_rate=0.08, max_leaf_nodes=63, l2_regularization=1.0,
                                          early_stopping=False, random_state=seed)
@@ -307,13 +381,16 @@ THRESHOLDS = [round(x, 3) for x in list(np.arange(0.5, 0.95, 0.05)) + list(np.ar
 
 # -- job ---------------------------------------------------------------------------------------------------------------
 
-def tile_arrays(con, t: dict, start: str, end: str, cfg: dict, cancel, with_kinds: bool):
+def tile_arrays(con, t: dict, start: str, end: str, cfg: dict, cancel, with_kinds: bool, version: str = "v2"):
     """features, S2 median, Eurac result, labels and validity of one tile"""
     g = local_s2.grid(t["bbox"])
     feat, med, info = stack(g, t["bbox"], start, end, cfg, None, cancel)
     eu = local_s2.eurac(med, cfg).astype(bool)
     wc = local_s2.worldcover(g, t["bbox"]) if with_kinds else None
-    lab = label_raster(con, g, t["bbox"], start, eu if with_kinds else None, wc)
+    lab = label_raster(con, g, t["bbox"], start, eu if with_kinds else None, wc, end, version)
+    if not with_kinds:                       # evaluation: recent plants are plants, register-only areas are left out
+        lab[lab == 7] = 1
+        lab[lab == 6] = 255
     valid = np.isfinite(med[0]) & np.isfinite(feat[len(S2_FEATURES)])
     return feat, eu, lab, valid, info
 
@@ -329,10 +406,13 @@ def run(job, cfg: dict):
     start, end = coarse.window(month)
     base = os.path.join(os.path.dirname(inventory.workdir(cfg, "x")), "coarse_model", month)
     con = store.connect(cfg)
-    steps = ["features", "train", "calib", "eval"] if (p.get("step") or "all") == "all" else [p["step"]]
     name = p.get("model")
     version = p.get("version") or "v2"                  # v2: Eurac false alarms and built-up/water as negatives
-    regs = [r for r in (p.get("regions") or TRAIN_REGIONS)
+    v3 = version >= "v3"                                # v3: registers, orthophotos, recent plants (25.12.2026), gate
+    steps = (["features", "train", "calib", "gate"] if v3 else ["features", "train", "calib", "eval"]) \
+        if (p.get("step") or "all") == "all" else [p["step"]]
+    default_regs = [r for r in inventory.regions(cfg) if r not in EVAL_REGIONS] if v3 else TRAIN_REGIONS
+    regs = [r for r in (p.get("regions") or default_regs)
             if os.path.exists(os.path.join(inventory.workdir(cfg, r), "region.poly"))]
 
     def region_tiles(r):
@@ -351,7 +431,7 @@ def run(job, cfg: dict):
 
     plan_train, plan_calib, seen = [], [], set()
     for r in regs:
-        tr, ca = pick_tiles(con, r, region_tiles(r), int(p.get("tiles_pv", 12)), int(p.get("tiles_rand", 4)),
+        tr, ca = pick_tiles(con, r, region_tiles(r), int(p.get("tiles_pv", 6 if v3 else 12)), int(p.get("tiles_rand", 2 if v3 else 4)),
                             n_calib=int(p.get("tiles_calib", 3)))
         plan_train += [(r, t) for t in tr if t["id"] not in seen]       # border tiles belong to one region only
         seen |= {t["id"] for t in tr}
@@ -369,7 +449,7 @@ def run(job, cfg: dict):
                 continue
             job.check_cancel()
             t0 = time.time()
-            out = guarded(f"{r} {t['id']}", lambda: tile_arrays(con, t, start, end, cfg, job.check_cancel, True))
+            out = guarded(f"{r} {t['id']}", lambda: tile_arrays(con, t, start, end, cfg, job.check_cancel, True, version))
             if out is None:
                 continue
             feat, eu, lab, valid, info = out
@@ -412,7 +492,7 @@ def run(job, cfg: dict):
             f = os.path.join(folder, f"{r}_{t['id']}.npz")
             if not os.path.exists(f):
                 job.check_cancel()
-                out = guarded(f"{r} {t['id']}", lambda: tile_arrays(con, t, start, end, cfg, job.check_cancel, False))
+                out = guarded(f"{r} {t['id']}", lambda: tile_arrays(con, t, start, end, cfg, job.check_cancel, False, version))
                 if out is None:
                     continue
                 feat, eu, lab, valid, _ = out
@@ -434,6 +514,46 @@ def run(job, cfg: dict):
         e, o = tot["eurac"], tot[f"{thr:.3f}"]
         job.log(f"Eichung: Schwelle {thr}: eigen {o['gefunden']}/{o['anlagen']} Anlagen, {o['fehlfunde']} Fehlfunde – "
                 f"Eurac {e['gefunden']}/{e['anlagen']}, {e['fehlfunde']} Fehlfunde")
+
+    if "gate" in steps:                       # new model against the active one, same tiles, same labels, held-out region
+        old = active_kette(cfg)
+        if old == name:
+            job.log(f"Prüfung: {name} ist schon aktiv")
+        else:
+            mn, mo = load(name, cfg), load(old, cfg)
+            plan = []
+            for r in p.get("eval_regions") or EVAL_REGIONS:
+                tr, _ = pick_tiles(con, r, region_tiles(r), int(p.get("gate_tiles", 24)), int(p.get("gate_tiles_rand", 6)), n_calib=0)
+                plan += [(r, t) for t in tr]
+            folder = os.path.join(base, "gate", version)
+            job.total, job.done = len(plan), 0
+            job.log(f"Prüfung {name} gegen das aktive {old}: {len(plan)} Kacheln in {', '.join(p.get('eval_regions') or EVAL_REGIONS)} "
+                    "(nicht im Training)")
+            for r, t in plan:
+                fn_, fo_ = (os.path.join(folder, mname.replace(".joblib", ""), f"{r}_{t['id']}.npz") for mname in (name, old))
+                if not (os.path.exists(fn_) and os.path.exists(fo_)):
+                    job.check_cancel()
+                    out = guarded(f"{r} {t['id']}", lambda: tile_arrays(con, t, start, end, cfg, job.check_cancel, False, version))
+                    if out is None:
+                        continue
+                    feat, eu, lab, valid, _ = out
+                    for f_, m_ in ((fn_, mn), (fo_, mo)):
+                        os.makedirs(os.path.dirname(f_), exist_ok=True)
+                        save_tile(f_, predict_proba(m_, feat), eu, lab, valid)
+                job.step(kacheln=1)
+            tn, to_ = float(mn["threshold"]), float(mo["threshold"])
+            new = sweep(sorted(glob.glob(os.path.join(folder, name.replace(".joblib", ""), "*.npz"))), [tn])[f"{tn:.3f}"]
+            oldr = sweep(sorted(glob.glob(os.path.join(folder, old.replace(".joblib", ""), "*.npz"))), [to_])[f"{to_:.3f}"]
+            ok = gate_decision(new, oldr)
+            job.log(f"Prüfung: neu {new['gefunden']}/{new['anlagen']} Anlagen, {new['fehlfunde']} Fehlfunde – aktiv {oldr['gefunden']}/"
+                    f"{oldr['anlagen']}, {oldr['fehlfunde']} Fehlfunde → " + ("übernommen" if ok else "nicht besser, das aktive Modell bleibt"))
+            rep = {"neu": name, "aktiv_bisher": old, "monat": month, "neu_werte": new, "bisher_werte": oldr, "uebernommen": ok,
+                   "zeit": time.strftime("%Y-%m-%d %H:%M")}
+            json.dump(rep, open(os.path.join(folder, "pruefung.json"), "w"), ensure_ascii=False, indent=1)
+            if ok:
+                json.dump({"kette": name, "seit": rep["zeit"], "bericht": rep},
+                          open(os.path.join(model_dir(cfg), KETTE_ACTIVE), "w"), ensure_ascii=False, indent=1)
+            job.counters.update(uebernommen=int(ok))
 
     if "eval" in steps:
         m = load(name, cfg)

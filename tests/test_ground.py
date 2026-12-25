@@ -1,6 +1,7 @@
 """Ground-mounted PV, step 2: baseline (docs/freiflaechen.md). DB tests need PostGIS: PVMAPPER_GROUND_TEST_DSN."""
 
 import json
+import math
 import os
 
 import pytest
@@ -610,10 +611,47 @@ def test_register_match_by_place(con):
     assert list(u) == ["ff-pl-TEST-a"] and u["ff-pl-TEST-a"]["kw"] == 1699 and u["ff-pl-TEST-a"]["quellen"] == ["MIOZE"]
 
 
+
+def test_capmodel_trains_gates_and_applies(con, tmp_path):
+    """a capacity model that learns the true density beats a crude baseline and becomes active; capacity.apply uses it"""
+    import random
+    from pvmapper.ground import capmodel, capacity
+    random.seed(1)
+    rows, units = [], []
+    for i in range(120):
+        reg = "de-a" if i % 2 else "de-b"
+        x, y = 13 + (i % 12) * 0.05, 52 + (i // 12) * 0.05
+        ha = random.uniform(2, 40)
+        year = random.choice([2018, 2020, 2022, 2024])
+        true_kwp = ha * 1e4 * (0.04 + 0.03 * (year - 2018) / 6) * random.uniform(0.95, 1.05)    # density rises with the year
+        fid = f"ff-de-TEST-cm{i}"
+        rows.append(_row(fid, region=reg, geom_zaun=sq(x, y, math.sqrt(ha * 1e4)), flaeche_zaun_m2=ha * 1e4,
+                         kwp_min=ha * 800, kwp_max=ha * 1200, herkunft="suche"))
+        units.append((fid, true_kwp, x, y, year))
+    store.upsert(con, rows)
+    from pvmapper.ground import history_q
+    history_q.schema(con)
+    for fid, kw, x, y, year in units:
+        con.execute("INSERT INTO ground_history_q (fid, bau_quartal, vor_2020, vorlaeufig) VALUES (%s, %s, false, false)", [fid, f"{year}-04"])
+    greg.save(con, "mastr", "de-a", [{"unit_id": f"U{i}", "name": "TEST", "brutto_kw": kw, "netto_kw": kw / 1.2, "lonlat": (x, y),
+                                       "geom_kind": "einheit", "start_date": f"{year}-05-01"} for i, (fid, kw, x, y, year) in enumerate(units)])
+    for i, (fid, *_r) in enumerate(units):
+        con.execute("INSERT INTO ground_register_match (source, unit_id, fid, dist_m) VALUES ('mastr', %s, %s, 0) ON CONFLICT DO NOTHING", [f"U{i}", fid])
+    cfg = {"jobs_dir": str(tmp_path)}
+    rep = capmodel.run_training(con, cfg, log=lambda m: None)
+    assert "luftbild" not in rep                                          # no orthophoto areas in this set
+    s2 = rep["s2"]
+    assert s2["besser"] and s2["modell"]["median_abs"] < 0.15 < s2["bisher"]["median_abs"]
+    assert "s2" in capmodel.active(cfg)
+    capacity.apply(con, "de-a", cfg, log=lambda m: None, session=type("S", (), {"get": lambda *a, **k: (_ for _ in ()).throw(OSError())})())
+    meth = con.execute("SELECT DISTINCT methode FROM freiflaeche WHERE region = 'de-a'").fetchall()
+    assert meth == [("s2_modell",)]
+
+
 def test_method_check_allows_every_capacity_method(con):
     """capacity writes 's2_kalibriert' since the orthophoto calibration – the check must allow it (failed 21.12.2026)"""
     store.upsert(con, [_row()])
-    for m in ("modulflaeche", "zaunflaeche", "zaunflaeche_kalibriert", "s2_polygon", "s2_kalibriert"):
+    for m in ("modulflaeche", "zaunflaeche", "zaunflaeche_kalibriert", "s2_polygon", "s2_kalibriert", "modulflaeche_modell", "s2_modell"):
         con.execute("UPDATE freiflaeche SET methode = %s", [m])
     store.migrate(con)                                                  # idempotent once widened
 
@@ -1537,6 +1575,47 @@ def test_coarse_model_labels_and_sample(con):
     feat = np.random.default_rng(1).random((len(cm.FEATURES),) + lab.shape).astype(np.float32)
     X, y, kind = cm.sample(feat, lab, np.random.default_rng(0), n_rand=500)
     assert X.shape[1] == len(cm.FEATURES) and y.sum() == (lab == 1).sum() and (kind == 0).sum() == 500
+
+
+
+def test_coarse_model_v3_labels_gate_and_active(con, tmp_path):
+    """v3 labels: MaStR plant by the window's end = PV, recent ones kind 7, Polish register only = kind 6; the gate adopts only
+    a measurably better model and the chain then uses it"""
+    from pvmapper.ground import coarse_model as cm, history_q, grw
+    grw.schema(con)
+    store.upsert(con, [_row("ff-de-TEST-v1", geom_zaun=sq(13.700, 52.400, 200), herkunft="suche"),
+                       _row("ff-de-TEST-v2", geom_zaun=sq(13.710, 52.400, 200), herkunft="suche"),
+                       _row("ff-pl-TEST-v3", geom_zaun=sq(13.700, 52.405, 200), herkunft="suche", land="PL")])
+    history_q.schema(con)
+    con.execute("INSERT INTO ground_history_q (fid, bau_quartal, vor_2020, vorlaeufig) VALUES ('ff-de-TEST-v2', '2026-01', false, false)")
+    greg.save(con, "mastr", "de-a", [{"unit_id": "M1", "name": "TEST", "brutto_kw": 5000, "lonlat": (13.701, 52.401), "geom_kind": "einheit",
+                                       "start_date": "2021-03-01"},
+                                      {"unit_id": "M2", "name": "TEST", "brutto_kw": 5000, "lonlat": (13.711, 52.401), "geom_kind": "einheit",
+                                       "start_date": "2026-02-01"}])
+    greg.save(con, "mioze", "pl-a", [{"unit_id": "P1", "name": "TEST", "netto_kw": 4000, "lonlat": (13.701, 52.406), "geom_kind": "ort"}])
+    for src, u, fid in (("mastr", "M1", "ff-de-TEST-v1"), ("mastr", "M2", "ff-de-TEST-v2"), ("mioze", "P1", "ff-pl-TEST-v3")):
+        con.execute("INSERT INTO ground_register_match (source, unit_id, fid, dist_m) VALUES (%s, %s, %s, 0)", [src, u, fid])
+    bbox = [13.69, 52.39, 13.72, 52.41]
+    pos, neg, soft, recent = cm.label_geoms_v3(con, bbox, "2026-07-01", "2026-09-30")
+    assert len(pos) == 1 and len(recent) == 1 and len(soft) == 1 and not neg
+    g = local_s2.grid(bbox)
+    lab = cm.label_raster(con, g, bbox, "2026-07-01", end="2026-09-30", version="v3")
+    assert (lab == 1).sum() > 300 and (lab == 7).sum() > 300 and (lab == 6).sum() > 300
+    assert cm.label_raster(con, g, bbox, "2026-07-01")[lab == 6].max() != 1                   # v2 unchanged: register-only no label
+    feat = np.random.default_rng(1).random((len(cm.FEATURES),) + lab.shape).astype(np.float32)
+    X, y, kind = cm.sample(feat, lab, np.random.default_rng(0), n_rand=200)
+    assert y[kind == 6].all() and y[kind == 7].all()
+    old = {"anlagen": 100, "gefunden": 90, "fehlfunde": 20}
+    assert cm.gate_decision({"anlagen": 100, "gefunden": 93, "fehlfunde": 20}, old)
+    assert cm.gate_decision({"anlagen": 100, "gefunden": 90, "fehlfunde": 17}, old)
+    assert not cm.gate_decision({"anlagen": 100, "gefunden": 93, "fehlfunde": 30}, old)
+    assert not cm.gate_decision({"anlagen": 100, "gefunden": 90, "fehlfunde": 19}, old)
+    cfg = {"jobs_dir": str(tmp_path), "ground_kette_model": "x.joblib"}
+    assert cm.active_kette(cfg) == "x.joblib"
+    d = cm.model_dir(cfg)
+    open(os.path.join(d, "neu.joblib"), "w").close()
+    json.dump({"kette": "neu.joblib"}, open(os.path.join(d, cm.KETTE_ACTIVE), "w"))
+    assert cm.active_kette(cfg) == "neu.joblib"
 
 
 def test_coarse_model_train_compare_and_scan(tmp_path, monkeypatch):

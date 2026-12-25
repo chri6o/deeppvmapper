@@ -83,7 +83,7 @@ def pixel_features(poly, start: str, end: str, cfg: dict, cancel=None) -> tuple[
     local_s2.set_source(cfg)
     med, info = local_s2.s2_median(g, bbox, start, end, cfg, cancel, keep_epv=12)
     eu = local_s2.eurac(med, cfg).astype(np.float32)
-    m = coarse_model.load(cfg.get("ground_kette_model") or "grob-s1s2-v2-2026-12-05.joblib", cfg)
+    m = coarse_model.load(coarse_model.active_kette(cfg), cfg)
     feat, _, _ = coarse_model.stack(g, bbox, start, end, cfg, med, cancel)
     own = np.nan_to_num(coarse_model.predict_proba(m, feat)).astype(np.float32) / max(float(m["threshold"]), 1e-3)
     pe = np.nan_to_num(earthpv.predict(info.pop("earthpv_komposit"), cfg)).astype(np.float32)

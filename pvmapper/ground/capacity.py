@@ -160,14 +160,16 @@ def apply(con, region: str, cfg: dict | None = None, log=print, session=None) ->
     from . import history_q, ortho
     history_q.schema(con)
     ocal = ortho.load_calibration(cfg)
+    from . import capmodel
+    cm = capmodel.active(cfg) if (cfg or {}).get("ground_capmodel_use", True) else {}
     rows = con.execute("""
       SELECT f.id, f.typ, f.baujahr_schaetzung, f.first_seen, f.flaeche_zaun_m2, f.flaeche_module_m2, f.herkunft,
              f.geom_module IS NOT NULL, ST_Y(ST_Centroid(f.geom_zaun)), ST_X(ST_Centroid(f.geom_zaun)), f.quellen, q.bau_quartal, q.vor_2020,
-             f.land, f.region
+             f.land, f.region, q.inbetrieb_quartal
       FROM freiflaeche f LEFT JOIN ground_history_q q ON q.fid = f.id
       WHERE f.region = %s AND f.pruefstatus <> 'verworfen'""", [region]).fetchall()
     n, cmp, odd = 0, [], 0
-    for (fid, typ, bj, fs, zaun, mod, herk, has_mod, lat, lon, q, bq, v20, land, reg) in rows:
+    for (fid, typ, bj, fs, zaun, mod, herk, has_mod, lat, lon, q, bq, v20, land, reg, ibq) in rows:
         lm = (q or {}).get("luftbild_modul") or {}
         # only where the segmentation reliably sees the modules (share ≥ 20 %: dark crystalline modules, ±15 % against the MaStR);
         # light, grey and thin-film modules keep the fence method and are marked for a later training (ortho.py, 20.12.2026)
@@ -179,6 +181,15 @@ def apply(con, region: str, cfg: dict | None = None, log=print, session=None) ->
         row = {"typ": typ, "baujahr_schaetzung": bj, "first_seen": fs, "flaeche_zaun_m2": zaun, "flaeche_module_m2": mod,
                "herkunft": herk, "geom_module": has_mod, "bau_quartal": bq, "vor_2020": v20, "land": land, "region": reg}
         e = estimate(row, c, tconf, cal, ocal)
+        # trained capacity models (capmodel.py, 25.12.2026), only where they beat the methods above in cross-validation
+        mr = dict(row, lat=lat, luftbild_modul=lm, inbetrieb_quartal=ibq)
+        use = ("luftbild" if "luftbild" in cm and capmodel.usable_photo(mr) and (cfg or {}).get("ground_ortho_use", True)
+               else "s2" if "s2" in cm and e["methode"] in ("s2_polygon", "s2_kalibriert") else None)
+        if use:
+            lo, _, hi = capmodel.predict(cm[use], mr)
+            rr = c.get("dc_ac_ratio") or [1.2, 1.4]
+            e = {"kwp_min": round(lo, 1), "kwp_max": round(hi, 1), "ac_kw_min": round(lo / rr[1], 1), "ac_kw_max": round(hi / rr[0], 1),
+                 "methode": "modulflaeche_modell" if use == "luftbild" else "s2_modell"}
         ha = (zaun or 0) / 1e4
         dens = (e["kwp_min"] + e["kwp_max"]) / 2000 / ha if ha else None
         bad = dens is not None and not PLAUSIBLE_MWP_HA[0] <= dens <= PLAUSIBLE_MWP_HA[1]

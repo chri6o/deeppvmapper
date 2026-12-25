@@ -74,3 +74,18 @@ Monatlich nach dem Suchlauf, ohne Handgriff:
    denselben Daten.
 4. **Übernehmen** nur bei messbarer Verbesserung (Erkennung: F1 und Trefferquote bei gleicher Fehlfundquote; Leistung:
    mittlerer absoluter Fehler; Datierung: Anteil ±1 Quartal). Bericht im Auftragsprotokoll, Modelle versioniert.
+
+### Umsetzung (25.12.2026)
+
+- Auftrag `ground_training` (`pvmapper/ground/training.py`), CPU-Spur, monatlich nach dem Suchlauf
+  (`ground_auto_training`, Standard an); von Hand mit `steps` `kapazitaet` und/oder `erkennung`.
+- **Leistungsmodell** (`capmodel.py`): Ziel kW je m² Zaun, Gradient Boosting. Variante `luftbild` (Modulfläche, Anteil,
+  Reihenrichtung, Bauart, Baujahr) und `s2` (ohne Luftbild, für den Rand). Paare: MaStR brutto (DC, Gewicht 1), polnische
+  Register netto (AC, Gewicht 0,5, Merkmal `ac`). Kreuzvalidierung je Region. Übernahme, wenn der Median-Fehler je Anlage
+  um ≥ 2 Punkte sinkt und der Summenfehler nicht schlechter wird; aktiv in `models/kapazitaet_aktiv.json`, Methoden
+  `modulflaeche_modell` / `s2_modell`, Spanne aus den CV-Residuen (20.–80. Perzentil). Danach Leistung in allen Regionen neu.
+- **Erkennungsmodell v3** (`coarse_model.py`): Positive zusätzlich MaStR-Anlagen bis Fensterende und luftbildbestätigte
+  Flächen; polnische Ortszuordnung als weiches Positiv (Art 6, Gewicht 0,5); Anlagen aus dem Jahr vor dem Fenster
+  doppelt gewichtet (Art 7, „Rand“). Training auf allen Regionen außer Brandenburg; Prüfung gegen das aktive Modell auf
+  denselben Brandenburger Kacheln. Übernahme, wenn ≥ 1 Punkt mehr Anlagen bei höchstens 5 % mehr Fehlfunden, oder gleich
+  viele Anlagen bei ≥ 10 % weniger Fehlfunden; aktiv in `models/kette_aktiv.json`, sonst `ground_kette_model`.

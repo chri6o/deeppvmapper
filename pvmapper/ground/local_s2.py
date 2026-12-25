@@ -357,7 +357,7 @@ def two_of_three(g: dict, bbox: list, start: str, end: str, med: np.ndarray, cfg
     from . import coarse_model, earthpv
     t0 = time.time()
     eu = eurac(med, cfg).astype(bool)
-    name = cfg.get("ground_kette_model") or "grob-s1s2-v2-2026-12-05.joblib"
+    name = coarse_model.active_kette(cfg)
     m = coarse_model.load(name, cfg)
     feat, _, info = coarse_model.stack(g, bbox, start, end, cfg, med, cancel)
     own = opening(np.nan_to_num(coarse_model.predict_proba(m, feat)) >= float(m["threshold"])).astype(bool)
