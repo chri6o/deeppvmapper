@@ -262,8 +262,31 @@ def apply(con, m: dict, fs: list, X: np.ndarray, ids: list, log=print) -> dict:
     return n
 
 
+def make_sample(con, name: str, regions: list[str], n_rejected: int = 30, n_kept: int = 20, seed: str = "") -> dict:
+    """blind check of the filter (Christoph, 26.12.2026): per region n_rejected finds the filter rejected (set open again, the
+    filter's decision kept in quellen.erstpruefung) mixed with n_kept open finds it let through; the review list shows them as
+    quellen.stichprobe = {name, nr, weg: abgelehnt | behalten}, without score; the decisions become training labels"""
+    con.execute("UPDATE freiflaeche SET quellen = quellen - 'stichprobe' WHERE quellen->'stichprobe'->>'name' = %s", [name])
+    pick = []
+    for r in regions:
+        rej = [x[0] for x in con.execute("""SELECT id FROM freiflaeche WHERE region = %s AND pruefstatus = 'verworfen'
+                 AND verwurf_grund = 'nachfilter' ORDER BY md5(id || %s) LIMIT %s""", [r, seed, n_rejected]).fetchall()]
+        kept = [x[0] for x in con.execute("""SELECT id FROM freiflaeche WHERE region = %s AND pruefstatus = 'kandidat'
+                 AND herkunft = 'suche' AND quellen ? 'nachfilter' ORDER BY md5(id || %s) LIMIT %s""", [r, seed, n_kept]).fetchall()]
+        pick += [(i, "abgelehnt") for i in rej] + [(i, "behalten") for i in kept]
+    pick.sort(key=lambda x: hashlib.md5((x[0] + seed + "mix").encode()).hexdigest())
+    for nr, (fid, weg) in enumerate(pick, 1):
+        con.execute("""UPDATE freiflaeche SET
+            quellen = quellen || jsonb_build_object('stichprobe', jsonb_build_object('name', %s::text, 'nr', %s::int, 'weg', %s::text))
+                      || CASE WHEN pruefstatus = 'verworfen' THEN jsonb_build_object('erstpruefung',
+                           jsonb_build_object('status', pruefstatus, 'grund', verwurf_grund)) ELSE '{}'::jsonb END,
+            pruefstatus = 'kandidat', verwurf_grund = NULL, updated_at = now() WHERE id = %s""", [name, nr, weg, fid])
+    return {w: sum(1 for _, x in pick if x == w) for w in ("abgelehnt", "behalten")}
+
+
 def run(job, cfg: dict):
-    """params: regions (default de-brandenburg, pl-wielkopolskie), quarters (12), steps (series, train, apply), radar (true)"""
+    """params: regions (default de-brandenburg, pl-wielkopolskie), quarters (12), steps (series, train, apply, stichprobe),
+    radar (true), stichprobe (name), n_abgelehnt (30), n_behalten (20)"""
     import joblib
     from . import coarse_model, history_q, inventory, store
     p = job.params
@@ -273,6 +296,11 @@ def run(job, cfg: dict):
     con = store.connect(cfg)
     store.migrate(con)
     history_q.schema(con)
+    if steps == ["stichprobe"]:
+        n = make_sample(con, p.get("stichprobe") or f"nachfilter-{time.strftime('%Y-%m')}", regs,
+                        int(p.get("n_abgelehnt", 30)), int(p.get("n_behalten", 20)), p.get("seed", ""))
+        job.log(f"Blinde Stichprobe: {n['abgelehnt']} abgelehnte und {n['behalten']} durchgelassene Funde, gemischt")
+        return
     dating = None
     df = os.path.join(os.path.dirname(inventory.workdir(cfg, "x")), "history_q", "modell.joblib")
     if os.path.exists(df):

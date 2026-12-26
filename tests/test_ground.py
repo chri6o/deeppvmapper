@@ -2320,3 +2320,8 @@ def test_postfilter_shape_series_and_gate(con, tmp_path):
     assert st["ff-de-TEST-pf1"] == "manuell_geprueft" and st["ff-de-TEST-pf3"] == "verworfen" and st["ff-de-TEST-pf4"] == "kandidat"
     assert n == {"abgelehnt": 1, "wiederhergestellt": 1}
     assert con.execute("SELECT quellen->'nachfilter'->>'p' FROM freiflaeche WHERE id = 'ff-de-TEST-pf3'").fetchone()[0] == "0.1"
+    # blind check: rejected finds open again, mixed with kept ones, the filter's decision kept
+    assert pf.make_sample(con, "TEST-nf", ["de-a"], 5, 5) == {"abgelehnt": 1, "behalten": 1}
+    r = con.execute("SELECT pruefstatus, quellen->'erstpruefung'->>'grund', quellen->'stichprobe'->>'weg' FROM freiflaeche "
+                    "WHERE id = 'ff-de-TEST-pf3'").fetchone()
+    assert r == ("kandidat", "nachfilter", "abgelehnt")
