@@ -25,7 +25,7 @@ from ..jobs import Job, runner
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 
 
-CPU_KINDS = ("ground_inventory", "ground_scan", "ground_capacity", "ground_register", "ground_history", "ground_rerank", "ground_grw", "ground_coarse_model", "ground_chain_eval", "ground_history_q", "ground_training")     # no GPU, mostly waiting for downloads/openEO: own lane
+CPU_KINDS = ("ground_inventory", "ground_scan", "ground_capacity", "ground_register", "ground_history", "ground_rerank", "ground_grw", "ground_coarse_model", "ground_chain_eval", "ground_history_q", "ground_training", "ground_postfilter")     # no GPU, mostly waiting for downloads/openEO: own lane
 
 
 RESUME_KINDS = ("ground_extend",)     # net-lane jobs that also continue after a restart (done areas are skipped)
@@ -1191,7 +1191,7 @@ def create_app(config_path: str = "pvmapper.yml") -> FastAPI:
     def create_job(body: dict = Body(...)):
         kind = body.get("kind")
         params = body.get("params") or {}
-        if kind not in ("buildings", "area", "train", "ai_masks", "sync", "roofshape", "ground_inventory", "ground_scan", "ground_capacity", "ground_register", "ground_history", "ground_rerank", "ground_fine", "ground_grw", "ground_coarse_model", "ground_chain_eval", "ground_history_q", "ground_training", "ground_ortho", "ground_extend", "history_eval", "nir_eval", "shape_eval"):
+        if kind not in ("buildings", "area", "train", "ai_masks", "sync", "roofshape", "ground_inventory", "ground_scan", "ground_capacity", "ground_register", "ground_history", "ground_rerank", "ground_fine", "ground_grw", "ground_coarse_model", "ground_chain_eval", "ground_history_q", "ground_training", "ground_postfilter", "ground_ortho", "ground_extend", "history_eval", "nir_eval", "shape_eval"):
             raise HTTPException(400, "unknown job kind")
         if kind == "buildings" and not params.get("input"):
             raise HTTPException(400, "Keine Gebäudedatei gewählt")

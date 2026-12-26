@@ -89,3 +89,21 @@ Monatlich nach dem Suchlauf, ohne Handgriff:
   doppelt gewichtet (Art 7, „Rand“). Training auf allen Regionen außer Brandenburg; Prüfung gegen das aktive Modell auf
   denselben Brandenburger Kacheln. Übernahme, wenn ≥ 1 Punkt mehr Anlagen bei höchstens 5 % mehr Fehlfunden, oder gleich
   viele Anlagen bei ≥ 10 % weniger Fehlfunden; aktiv in `models/kette_aktiv.json`, sonst `ground_kette_model`.
+
+## Nachfilter: Zeitreihe und Form (Entscheidung Christoph, 26.12.2026)
+
+Anlass: v3 der Erkennung brachte nur 1,7 Punkte mehr Anlagen; die übrigen Fehlfunde (Acker, Brache, Wiese, Dächer) sehen
+in einem Dreimonatsbild wie Module aus. Neuer Ansatz als Stufe nach der Kette (`pvmapper/ground/postfilter.py`, Auftrag
+`ground_postfilter`, CPU-Spur):
+
+- Je Suchfund (auch verworfene) Quartalsreihen der letzten 12 Quartale, Sentinel-2 und Radar (eigener Zwischenspeicher
+  `<ground>/nachfilter/<region>`), daraus Merkmale: NDVI-Mittel, -Spanne und -Streuung, Jahresgang (gleiches Quartal im
+  Vorjahr gegen Vorquartal), Kontraste zum Umfeld, Umbruch gegenüber dem Anfang, Radarkontrast, Wahrscheinlichkeit
+  „gebaut“ aus dem Datierungsmodell.
+- Formmerkmale (EPSG:3035): Größe, Kompaktheit, Rechteckigkeit, Konvexität, Ecken je km Umriss, Anteil der Kanten entlang
+  zweier rechtwinkliger Hauptrichtungen.
+- Kennzeichnung: von Hand, per MaStR oder Gegenprobe bestätigt = PV; von Hand verworfen = nicht PV (Baustellen außen vor).
+- Prüfung gegen die jeweils andere Region (Brandenburg ↔ Wielkopolskie). Übernahme, wenn mindestens 30 % der Fehlfunde
+  wegfallen bei höchstens 2 % verlorenen echten Anlagen. Dann werden offene Funde unter der Schwelle „verworfen“ mit Grund
+  `nachfilter` (ein späterer Lauf stellt sie wieder her, wenn der Wert steigt); geprüfte Funde behalten ihre Entscheidung.
+  Der Wert steht je Fläche in `quellen.nachfilter`.

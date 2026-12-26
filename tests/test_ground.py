@@ -2268,3 +2268,55 @@ def test_capacity_uses_orthophoto_module_area_only_when_seen(con, monkeypatch):
     assert [c["id"] for c in ortho.training_candidates(con, "t")] == ["ff-pl-osm-wl"]
     capacity.apply(con, "t", {"ground_ortho_use": False}, log=lambda m: None)
     assert con.execute("SELECT methode FROM freiflaeche WHERE id = 'ff-pl-osm-wd'").fetchone()[0] == "zaunflaeche"
+
+
+def test_postfilter_shape_series_and_gate(con, tmp_path):
+    """Nachfilter (26.12.2026): regular outlines and a break followed by a flat series look like a park; the gate adopts only a
+    filter that removes false finds without losing real plants, and applying it rejects open finds reversibly"""
+    from shapely.geometry import Polygon
+    import datetime as dt
+    from pvmapper.ground import postfilter as pf, history_q
+    rect = sq(13.7, 52.4, 300)
+    blob = Polygon([(13.70, 52.40), (13.703, 52.4012), (13.7041, 52.4003), (13.7062, 52.4031), (13.7019, 52.4044),
+                    (13.7031, 52.4021), (13.7002, 52.4029), (13.6991, 52.4011)])
+    a, b = pf.shape_features(rect), pf.shape_features(blob)
+    assert a[2] > 0.95 > b[2] and a[5] > b[5] and a[1] > b[1]                 # rectangularity, edge axes, compactness
+    qs = pf.window(12, dt.date(2026, 12, 26))
+    assert len(qs) == 12 and qs[-1] == "2026-07"
+    F = np.full((12, len(history_q.FEATURES)), np.nan)
+    col = history_q.FEATURES.index("ndvi_z")
+    F[:, col] = [0.2, 0.7, 0.5, 0.2] * 3                                        # a field: yearly cycle
+    field = pf.ts_features(F)
+    F[:, col] = [0.6, 0.6, 0.2, 0.25, 0.2, 0.22, 0.21, 0.2, 0.22, 0.2, 0.21, 0.2]  # a park: break, then flat
+    park = pf.ts_features(F)
+    j = pf.TS.index("jahresgang_ndvi"); s = pf.TS.index("ndvi_std")
+    assert field[j] > park[j] and field[s] > 0.15
+    # gate on synthetic data: one informative feature
+    rng = np.random.default_rng(0)
+    y = np.array([1] * 200 + [0] * 200)
+    X = rng.normal(size=(400, len(pf.FEATURES))); X[:, 0] += y * 3
+    rep = pf.evaluate(X, y, ["a"] * 200 + ["b"] * 200 if False else ["a", "b"] * 200)
+    assert rep["besser"] and rep["anteil_verloren"] <= pf.MAX_LOST and rep["anteil_entfernt"] > 0.5
+    X2 = rng.normal(size=(400, len(pf.FEATURES)))                              # noise: not adopted
+    assert not pf.evaluate(X2, y, ["a", "b"] * 200)["besser"]
+    assert pf.threshold_for(np.linspace(0, 1, 101), np.ones(101, int), 0.02) < 0.03
+    # labels from the review and applying the filter
+    store.upsert(con, [_row(f"ff-de-TEST-pf{i}", region="de-a", land="DE", herkunft="suche", geom_zaun=sq(13.7 + i * 0.01, 52.4, 100))
+                       for i in range(1, 6)])
+    for i, st, g in ((1, "manuell_geprueft", None), (2, "verworfen", "manuell:acker"), (5, "verworfen", "manuell:baustelle")):
+        con.execute("UPDATE freiflaeche SET pruefstatus = %s, verwurf_grund = %s WHERE id = %s", [st, g, f"ff-de-TEST-pf{i}"])
+    con.execute("UPDATE freiflaeche SET pruefstatus = 'verworfen', verwurf_grund = 'nachfilter' WHERE id = 'ff-de-TEST-pf4'")
+    fs = [f for f in pf.finds(con, "de-a") if f[0].startswith("ff-de-TEST-pf")]
+    assert {f: l for f, _, l in fs} == {"ff-de-TEST-pf1": 1, "ff-de-TEST-pf2": 0, "ff-de-TEST-pf3": None, "ff-de-TEST-pf4": None,
+                                        "ff-de-TEST-pf5": None}
+
+    class M:
+        def predict_proba(self, X):
+            return np.array([[1 - v, v] for v in X[:, 0]])
+    ids = [f for f, _, _ in fs]
+    Xa = np.array([[0.1], [0.1], [0.1], [0.9], [0.9]])
+    n = pf.apply(con, {"model": M(), "report": {"schwelle": 0.5}, "name": "TEST"}, fs, Xa, ids)
+    st = dict(con.execute("SELECT id, pruefstatus FROM freiflaeche WHERE id LIKE 'ff-de-TEST-pf%%'").fetchall())
+    assert st["ff-de-TEST-pf1"] == "manuell_geprueft" and st["ff-de-TEST-pf3"] == "verworfen" and st["ff-de-TEST-pf4"] == "kandidat"
+    assert n == {"abgelehnt": 1, "wiederhergestellt": 1}
+    assert con.execute("SELECT quellen->'nachfilter'->>'p' FROM freiflaeche WHERE id = 'ff-de-TEST-pf3'").fetchone()[0] == "0.1"
