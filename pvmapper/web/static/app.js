@@ -452,6 +452,8 @@ function gSortKeys() {
 }
 function gFiltered() {
   const v = gView(), f = v.f, mw0 = parseFloat(f.mw0), mw1 = parseFloat(f.mw1);
+  // a blind sample is shown whole: the saved list filters (quarter, size, register …) hid most of it (26.12.2026: 13 of 100 shown)
+  if (S.gBlind) return S.gFc?.features || [];
   return (S.gFc?.features || []).filter(({ properties: p }) => {
     const q = gQuarter(p).replace("vor 2020", "0000"), m = gMW(p);
     if (f.q0 && (!q || q < f.q0)) return false;
@@ -508,9 +510,14 @@ function renderGroundList() {
     : (a, b) => { const x = K[v.sort][1](a.properties), y = K[v.sort][1](b.properties); return (x > y ? 1 : x < y ? -1 : 0) * dir; });
   const plaus = cand.filter((f) => !gUnpl(f.properties));
   const sumMW = plaus.reduce((a, f) => a + (gMW(f.properties) || 0), 0);
-  let html = bar + `<h3>${fmt(cand.length)} von ${fmt(all.length)} Flächen · ${fmt(cand.reduce((a, f) => a + f.properties.flaeche_zaun_m2, 0) / 1e4)} ha · ${fmt(sumMW, sumMW < 100 ? 1 : 0)} MWp` +
+  // blind sample: no filters, sums or groups (they would hint at the estimate); sample order unless a column is clicked
+  const blindBar = `<div class="glistbar"><span class="muted">Blinde Stichprobe: ${fmt(cand.length)} Funde, ` +
+    `${fmt(cand.filter((f) => f.properties.pruefstatus === "kandidat").length)} offen</span>` +
+    `<button class="secondary small" data-act="wide">${v.wide ? "⇤ schmal" : "⇔ breit"}</button>` +
+    `<button class="secondary small" data-act="reset" hidden></button><button class="secondary small" data-act="csv" hidden></button></div>`;
+  let html = S.gBlind ? blindBar : bar + `<h3>${fmt(cand.length)} von ${fmt(all.length)} Flächen · ${fmt(cand.reduce((a, f) => a + f.properties.flaeche_zaun_m2, 0) / 1e4)} ha · ${fmt(sumMW, sumMW < 100 ? 1 : 0)} MWp` +
     `${cand.length > plaus.length ? ` <span class="muted small">(${fmt(cand.length - plaus.length)} unplausibel, nicht summiert)</span>` : ""}</h3>`;
-  if (v.group && G_GROUPS[v.group]) {
+  if (v.group && G_GROUPS[v.group] && !S.gBlind) {
     const rows = gGroupRows(cand, v.group);
     html += `<div class="gtbl"><table class="tbl gagg"><tr><th>${esc(G_GROUPS[v.group][0])}</th><th>Anzahl</th><th>ha</th><th title="Summe der Schätzung (Mitte), ohne unplausible">MWp</th><th title="Flächen mit Registereintrag (MaStR; Polen: MIOZE/Konzession)">mit Register</th><th title="Registerleistung; Polen AC × 1,2">MWp Register</th></tr>` +
       rows.map((r) => `<tr class="click" data-g="${esc(r.k)}"><td>${esc(r.k)}</td><td>${fmt(r.n)}</td><td>${fmt(r.ha)}</td><td>${fmt(r.mw, r.mw < 100 ? 1 : 0)}${r.unpl ? ` <span class="muted small">+${r.unpl}?</span>` : ""}</td><td>${fmt(r.reg)}</td><td>${r.reg ? fmt(r.regmw, r.regmw < 100 ? 1 : 0) : "–"}</td></tr>`).join("") + `</table></div>`;
