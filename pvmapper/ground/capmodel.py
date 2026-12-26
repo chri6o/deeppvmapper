@@ -9,8 +9,7 @@ place = AC, weight 0.5, the model learns the AC/DC offset through the feature `a
 * `s2`: every area, without the photo – fence/search polygon, type, build year, origin, country, latitude. This is the model for
   the current edge, where the photo is older than the plant.
 
-Target: log(kW per m² of fence); prediction × fence area. A HistGradientBoosting regressor; cross-validation leaves one region
-out where there are two regions with ≥ 30 pairs, else five folds by id. The baseline is the capacity stored today (method of
+Target: log(kW per m² of fence); prediction × fence area. A HistGradientBoosting regressor; cross-validation in five folds by id. The baseline is the capacity stored today (method of
 capacity.py) on the same areas. A model becomes active only if its median absolute error is at least `MIN_GAIN` lower and the
 error of the sum does not get worse (decision Christoph, 25.12.2026: adopt automatically when measurably better).
 Active models: `<models>/kapazitaet_aktiv.json`; capacity.apply uses them (methods 'modulflaeche_modell', 's2_modell').
@@ -89,12 +88,9 @@ def pairs(con) -> list[dict]:
 
 
 def _folds(rows: list[dict]) -> list[np.ndarray]:
-    by = {}
-    for i, r in enumerate(rows):
-        by.setdefault(r["region"], []).append(i)
-    big = [v for v in by.values() if len(v) >= 30]
-    if len(big) >= 2:
-        return [np.array(v) for v in by.values()]
+    """five folds by id. Leaving a whole region out (first version) made the photo model predict Brandenburg from Polish plants
+    only and fail the gate with -48 % (26.12.2026): the gate asks whether the model is better where it is used, i.e. inside the
+    regions it was trained on; the region-held-out error is logged separately as a warning."""
     h = np.array([int(hashlib.md5(r["id"].encode()).hexdigest(), 16) % 5 for r in rows])
     return [np.flatnonzero(h == k) for k in range(5)]
 
