@@ -2325,3 +2325,6 @@ def test_postfilter_shape_series_and_gate(con, tmp_path):
     r = con.execute("SELECT pruefstatus, quellen->'erstpruefung'->>'grund', quellen->'stichprobe'->>'weg' FROM freiflaeche "
                     "WHERE id = 'ff-de-TEST-pf3'").fetchone()
     assert r == ("kandidat", "nachfilter", "abgelehnt")
+    assert pf.dissolve_sample(con, "TEST-nf") == 1
+    assert con.execute("SELECT pruefstatus, verwurf_grund, quellen ? 'stichprobe' FROM freiflaeche WHERE id = 'ff-de-TEST-pf3'"
+                       ).fetchone() == ("verworfen", "nachfilter", False)

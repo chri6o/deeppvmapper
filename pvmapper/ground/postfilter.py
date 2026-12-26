@@ -284,6 +284,17 @@ def make_sample(con, name: str, regions: list[str], n_rejected: int = 30, n_kept
     return {w: sum(1 for _, x in pick if x == w) for w in ("abgelehnt", "behalten")}
 
 
+def dissolve_sample(con, name: str) -> int:
+    """end a blind sample: finds still undecided go back to the filter's decision (quellen.erstpruefung), decided ones keep
+    the hand decision; the sample mark goes in both cases"""
+    n = con.execute("""UPDATE freiflaeche SET pruefstatus = quellen->'erstpruefung'->>'status',
+            verwurf_grund = quellen->'erstpruefung'->>'grund', quellen = quellen - 'erstpruefung', updated_at = now()
+        WHERE quellen->'stichprobe'->>'name' = %s AND pruefstatus = 'kandidat'
+          AND quellen->'erstpruefung'->>'grund' = 'nachfilter'""", [name]).rowcount
+    con.execute("UPDATE freiflaeche SET quellen = quellen - 'stichprobe' WHERE quellen->'stichprobe'->>'name' = %s", [name])
+    return n
+
+
 def run(job, cfg: dict):
     """params: regions (default de-brandenburg, pl-wielkopolskie), quarters (12), steps (series, train, apply, stichprobe),
     radar (true), stichprobe (name), n_abgelehnt (30), n_behalten (20)"""
@@ -297,6 +308,9 @@ def run(job, cfg: dict):
     store.migrate(con)
     history_q.schema(con)
     if steps == ["stichprobe"]:
+        if p.get("alte_stichprobe"):
+            k = dissolve_sample(con, p["alte_stichprobe"])
+            job.log(f"Stichprobe {p['alte_stichprobe']} aufgelöst, {k} offene Funde zurück auf die Entscheidung des Filters")
         n = make_sample(con, p.get("stichprobe") or f"nachfilter-{time.strftime('%Y-%m')}", regs,
                         int(p.get("n_abgelehnt", 30)), int(p.get("n_behalten", 20)), p.get("seed", ""))
         job.log(f"Blinde Stichprobe: {n['abgelehnt']} abgelehnte und {n['behalten']} durchgelassene Funde, gemischt")
