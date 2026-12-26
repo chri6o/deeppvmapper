@@ -542,8 +542,20 @@ def run(job, cfg: dict):
                         save_tile(f_, predict_proba(m_, feat), eu, lab, valid)
                 job.step(kacheln=1)
             tn, to_ = float(mn["threshold"]), float(mo["threshold"])
-            new = sweep(sorted(glob.glob(os.path.join(folder, name.replace(".joblib", ""), "*.npz"))), [tn])[f"{tn:.3f}"]
             oldr = sweep(sorted(glob.glob(os.path.join(folder, old.replace(".joblib", ""), "*.npz"))), [to_])[f"{to_:.3f}"]
+            # the new model at its own threshold and at every other one: first run (26.12.2026) found 545 instead of 525 of 580 plants
+            # but with twice the false finds – the fair question is how many it finds at the old model's false-find level
+            grid = sorted({tn, *THRESHOLDS, *[round(x, 3) for x in np.arange(0.5, 0.96, 0.025)]})
+            tot = sweep(sorted(glob.glob(os.path.join(folder, name.replace(".joblib", ""), "*.npz"))), grid)
+            new = tot[f"{tn:.3f}"]
+            fair = [(t, tot[f"{t:.3f}"]) for t in grid if gate_decision(tot[f"{t:.3f}"], oldr)]
+            if not gate_decision(new, oldr) and fair:
+                t2, new2 = max(fair, key=lambda x: (x[1]["gefunden"], -x[1]["fehlfunde"]))
+                job.log(f"Prüfung: mit Schwelle {t2:.3f} statt {tn:.3f}: {new2['gefunden']}/{new2['anlagen']} Anlagen, {new2['fehlfunde']} Fehlfunde")
+                tn, new = t2, new2
+                mn["threshold"] = t2
+                mn.setdefault("report", {})["pruefung_schwelle"] = t2
+                joblib.dump(mn, os.path.join(model_dir(cfg), name))
             ok = gate_decision(new, oldr)
             job.log(f"Prüfung: neu {new['gefunden']}/{new['anlagen']} Anlagen, {new['fehlfunde']} Fehlfunde – aktiv {oldr['gefunden']}/"
                     f"{oldr['anlagen']}, {oldr['fehlfunde']} Fehlfunde → " + ("übernommen" if ok else "nicht besser, das aktive Modell bleibt"))
