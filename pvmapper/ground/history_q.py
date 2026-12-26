@@ -224,7 +224,14 @@ def load_series(d: str, groups: list) -> dict:
 
 
 def _load(d: str, groups: list) -> dict:
+    """the files teil<i>.json belong to the groups the series step saved in state.json; the groups passed in are recomputed
+    from today's areas and may differ (an area added or merged since), so the saved ones win (27.12.2026)"""
     out = {}
+    sp = os.path.join(d, "state.json")
+    if os.path.exists(sp):
+        saved = json.load(open(sp)).get("groups")
+        if saved:
+            groups = [[(fid, None) for fid in g] for g in saved]
     for i, grp in enumerate(groups):
         f = os.path.join(d, f"teil{i}.json")
         if not os.path.exists(f):
@@ -386,9 +393,13 @@ def run(job, cfg: dict):
     if "train" in steps:
         import joblib
         series, lab = {}, {}
-        for r in regs:
-            series.update(load_series(cache[r][2], cache[r][1]))
+        # trained on every region with series, not only the job's: the run for 15 Polish voivodeships (25.12.2026) trained on
+        # their GRW quarters alone (catalogue ends 2024) and overwrote the model – no plant there was dated after 2023
+        trained = sorted(x for x in os.listdir(base) if os.path.exists(os.path.join(base, x, "state.json")))
+        for r in trained:
+            series.update(load_series(os.path.join(base, r), []))
             lab.update(labels(con, r))
+        job.log(f"Datierungsmodell aus {len(trained)} Regionen: {', '.join(trained)}")
         res = crossval(series, lab, qs)
         s = error_summary(res, qs)
         job.log(f"Kreuzvalidierung: {s['datiert']}/{s['anlagen']} datiert, exakt {s['exakt']}, ±1 Quartal {s['pm1']}, "

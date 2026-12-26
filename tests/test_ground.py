@@ -2337,3 +2337,13 @@ def test_postfilter_regions_and_training_step(con):
     con.execute("UPDATE freiflaeche SET pruefstatus = 'manuell_geprueft' WHERE id LIKE 'ff-de-TEST-lr%%'")
     assert "de-lr" in pf.labelled_regions(con)
     assert "nachfilter" in open(os.path.join(os.path.dirname(pf.__file__), "training.py")).read()
+
+
+def test_history_q_series_follow_saved_groups(tmp_path):
+    """the cached group files belong to the groups saved by the series step, not to groups recomputed from today's areas"""
+    from pvmapper.ground import history_q
+    d = tmp_path / "r"; d.mkdir()
+    json.dump({"groups": [["a", "b"]], "start": "2019-01-01"}, open(d / "state.json", "w"))
+    json.dump({"2024-01-01T00:00:00Z": [[1, 2], [3, 4], [5, 6], [7, 8]]}, open(d / "teil0.json", "w"))
+    s = history_q.load_series(str(d), [[("x", None)], [("a", None), ("b", None)]])
+    assert set(s) == {"a", "b"} and s["b"][0]["2024-01"] == [5, 6]
