@@ -175,8 +175,9 @@ function groundDockHtml(p) {
       gRow("type", "Art", esc(G_TYPES[p.typ] || p.typ || "unbekannt"), lm?.typ && !blind ? "Luftbild: " + esc(G_TYPES[lm.typ] || lm.typ) : "") +
       gRow(G_ORIGIN_ICON[p.herkunft] || "sat", "Erkannt", esc(G_TXT[p.herkunft] || p.herkunft), p.herkunft === "suche" ? "S2/S1, 2 von 3" : "") +
       gRow("target", "Konfidenz", blind ? "·" : confV, !blind && p.rueckschau_konfidenz != null ? `Rückschau ${Math.round(p.rueckschau_konfidenz * 100)} %` : "") +
-      gRow("radar", "Radar VV", blind ? "·" : radar, blind || p.vv_kontrast_db == null ? "" : radarOk ? "typisch für Modulfelder" : "untypisch für Modulfelder",
-        blind || p.vv_kontrast_db == null ? "" : radarOk ? "ok" : "bad") +
+      // radar is a measurement like the Sentinel-2 images, so the blind check shows it too, without the verdict (Christoph 26.12.2026)
+      gRow("radar", "Radar VV", radar, p.vv_kontrast_db == null ? "" : blind ? "zur Umgebung; Modulfelder meist ≤ −1,5 dB" :
+        radarOk ? "typisch für Modulfelder" : "untypisch für Modulfelder", blind || p.vv_kontrast_db == null ? "" : radarOk ? "ok" : "bad") +
       gRow("register", "Register", blind ? "·" : reg, blind ? "" : regSub) +
       (lm && !blind ? gRow("modules", "Module LB", lm.anteil != null ? `${Math.round(lm.anteil * 100)} %` : "–",
         esc([lm.monat, lm.genutzt ? "genutzt" : lm.grund].filter(Boolean).join(" · ")), lm.genutzt ? "ok" : "") : "") +
