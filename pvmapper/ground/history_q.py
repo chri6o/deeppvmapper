@@ -395,7 +395,7 @@ def run(job, cfg: dict):
         series, lab = {}, {}
         # trained on every region with series, not only the job's: the run for 15 Polish voivodeships (25.12.2026) trained on
         # their GRW quarters alone (catalogue ends 2024) and overwrote the model – no plant there was dated after 2023
-        trained = sorted(x for x in os.listdir(base) if os.path.exists(os.path.join(base, x, "state.json")))
+        trained = p.get("train_regions") or sorted(x for x in os.listdir(base) if os.path.exists(os.path.join(base, x, "state.json")))
         for r in trained:
             series.update(load_series(os.path.join(base, r), []))
             lab.update(labels(con, r))
