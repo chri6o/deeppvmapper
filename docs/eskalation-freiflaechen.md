@@ -107,3 +107,8 @@ in einem Dreimonatsbild wie Module aus. Neuer Ansatz als Stufe nach der Kette (`
   wegfallen bei höchstens 2 % verlorenen echten Anlagen. Dann werden offene Funde unter der Schwelle „verworfen“ mit Grund
   `nachfilter` (ein späterer Lauf stellt sie wieder her, wenn der Wert steigt); geprüfte Funde behalten ihre Entscheidung.
   Der Wert steht je Fläche in `quellen.nachfilter`.
+- Blinde Stichprobe mit Radar (26.12.2026): von 40 entschiedenen abgelehnten Funden 36 Fehlfunde (Wielkopolskie 28/30,
+  Brandenburg 8/10); durchgelassen in Wielkopolskie 3 von 20 Fehlfunde, in Brandenburg 5 von 9. Der Filter bleibt aktiv.
+- Monatlich im Trainingslauf (`ground_training`, Schritt `nachfilter`): Reihen, Training und Anwendung in jeder Region mit
+  mindestens 20 geprüften Suchfunden; ein neuer Filter wird nur übernommen, wenn er die Prüfung besteht und nicht weniger
+  Fehlfunde entfernt als der aktive (Toleranz 2 Punkte).

@@ -6,7 +6,10 @@ Job kind 'ground_training', monthly after the coarse search when `ground_auto_tr
 2. the own Sentinel-2 + radar search model, version v3 (coarse_model.py: register and orthophoto labels, recent plants
    weighted double), trained on all regions except the held-out one (Brandenburg) and adopted only if it finds at least as
    many plants there with fewer false finds (or clearly more plants at the same false-find level).
-Params: month (window end of the search model, default the last complete month), steps ("kapazitaet", "erkennung"; default both).
+3. the post-filter on time series and shape (postfilter.py) in every region with ≥ 20 reviewed search finds, adopted only if
+   it meets its gate and removes no fewer false finds than the active one.
+Params: month (window end of the search model, default the last complete month), steps ("kapazitaet", "erkennung",
+"nachfilter"; default all).
 """
 from __future__ import annotations
 
@@ -18,7 +21,7 @@ def run(job, cfg: dict):
     from . import capacity, capmodel, coarse, coarse_model, store
     import datetime as _dt
     p = dict(job.params)
-    steps = p.get("steps") or ["kapazitaet", "erkennung"]
+    steps = p.get("steps") or ["kapazitaet", "erkennung", "nachfilter"]
     con = store.connect(cfg)
     store.migrate(con)
     report = {}
@@ -40,6 +43,14 @@ def run(job, cfg: dict):
         finally:
             job.params = p
         report["erkennung"] = {"aktiv": coarse_model.active_kette(cfg)}
+    if "nachfilter" in steps:                         # time series and shape post-filter (postfilter.py, 26.12.2026)
+        from . import postfilter
+        job.params = {"steps": ["series", "train", "apply"], **(p.get("nachfilter") or {})}
+        try:
+            postfilter.run(job, cfg)
+        finally:
+            job.params = p
+        report["nachfilter"] = {"aktiv": (postfilter.active(cfg) or {}).get("name")}
     with open(os.path.join(job.dir, "training.json"), "w") as f:
         json.dump(report, f, ensure_ascii=False, indent=1, default=str)
 

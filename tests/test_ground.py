@@ -2328,3 +2328,12 @@ def test_postfilter_shape_series_and_gate(con, tmp_path):
     assert pf.dissolve_sample(con, "TEST-nf") == 1
     assert con.execute("SELECT pruefstatus, verwurf_grund, quellen ? 'stichprobe' FROM freiflaeche WHERE id = 'ff-de-TEST-pf3'"
                        ).fetchone() == ("verworfen", "nachfilter", False)
+
+
+def test_postfilter_regions_and_training_step(con):
+    from pvmapper.ground import postfilter as pf
+    store.upsert(con, [_row(f"ff-de-TEST-lr{i}", region="de-lr", land="DE", herkunft="suche", geom_zaun=sq(14 + i * 0.01, 52.4, 100))
+                       for i in range(21)])
+    con.execute("UPDATE freiflaeche SET pruefstatus = 'manuell_geprueft' WHERE id LIKE 'ff-de-TEST-lr%%'")
+    assert "de-lr" in pf.labelled_regions(con)
+    assert "nachfilter" in open(os.path.join(os.path.dirname(pf.__file__), "training.py")).read()

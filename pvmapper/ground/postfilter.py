@@ -295,13 +295,25 @@ def dissolve_sample(con, name: str) -> int:
     return n
 
 
+def con_for(cfg):
+    from . import store
+    return store.connect(cfg)
+
+
+def labelled_regions(con, min_labels: int = 20) -> list[str]:
+    """regions with at least min_labels reviewed search finds (the filter learns and is checked there)"""
+    return [r for (r,) in con.execute("""
+      SELECT region FROM freiflaeche WHERE herkunft = 'suche' AND (pruefstatus IN ('manuell_geprueft', 'gegenprobe_bestaetigt')
+        OR verwurf_grund LIKE 'manuell:%%') GROUP BY region HAVING count(*) >= %s ORDER BY region""", [min_labels]).fetchall()]
+
+
 def run(job, cfg: dict):
     """params: regions (default de-brandenburg, pl-wielkopolskie), quarters (12), steps (series, train, apply, stichprobe),
     radar (true), stichprobe (name), n_abgelehnt (30), n_behalten (20)"""
     import joblib
     from . import coarse_model, history_q, inventory, store
     p = job.params
-    regs = p.get("regions") or ["de-brandenburg", "pl-wielkopolskie"]
+    regs = p.get("regions") or labelled_regions(con_for(cfg))
     steps = p.get("steps") or ["series", "train", "apply"]
     qs = window(int(p.get("quarters", 12)))
     con = store.connect(cfg)
@@ -353,6 +365,10 @@ def run(job, cfg: dict):
             pass
         joblib.dump(m, os.path.join(d, name))
         json.dump(rep, open(os.path.join(d, name.replace(".joblib", ".json")), "w"), ensure_ascii=False, indent=1, default=str)
+        prev = (json.load(open(os.path.join(d, ACTIVE))) if os.path.exists(os.path.join(d, ACTIVE)) else {}).get("bericht") or {}
+        if rep["besser"] and prev.get("anteil_entfernt") is not None and rep["anteil_entfernt"] < prev["anteil_entfernt"] - 0.02:
+            rep["besser"] = False                        # monthly run: not worse than the active filter (Christoph, 26.12.2026)
+            job.log(f"Nachfilter entfernt {rep['anteil_entfernt']:.0%} statt bisher {prev['anteil_entfernt']:.0%} – der aktive bleibt")
         if rep["besser"]:
             json.dump({"datei": name, "seit": time.strftime("%Y-%m-%d %H:%M"), "bericht": rep},
                       open(os.path.join(d, ACTIVE), "w"), ensure_ascii=False, indent=1, default=str)
