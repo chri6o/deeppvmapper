@@ -112,3 +112,6 @@ in einem Dreimonatsbild wie Module aus. Neuer Ansatz als Stufe nach der Kette (`
 - Monatlich im Trainingslauf (`ground_training`, Schritt `nachfilter`): Reihen, Training und Anwendung in jeder Region mit
   mindestens 20 geprüften Suchfunden; ein neuer Filter wird nur übernommen, wenn er die Prüfung besteht und nicht weniger
   Fehlfunde entfernt als der aktive (Toleranz 2 Punkte).
+- Rand-Ausnahme (30.12.2026): Der neue Suchlauf (September–November) fand in 15 Woiwodschaften 729 neue Flächen; der Filter
+  lehnte 398 davon ab, weil frisch gebaute Anlagen über die letzten vier Quartale noch wenig „gebaut“ zeigen. Seitdem lehnt
+  der Filter keinen Fund ab, dessen letztes Quartal laut Datierung „gebaut“ ist (≥ 0,5); er bewertet ihn nur.

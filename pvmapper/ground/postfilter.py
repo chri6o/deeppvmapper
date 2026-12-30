@@ -30,6 +30,7 @@ import numpy as np
 MAX_LOST = 0.02          # share of real plants the filter may reject on held-out data
 MIN_REMOVED = 0.30       # share of false finds it must remove there to be adopted
 ACTIVE = "nachfilter_aktiv.json"
+EDGE_P = 0.5             # "built" in the last quarter: the edge, never rejected by the filter
 SHAPE = ["log_ha", "kompakt", "rechteck", "konvex", "ecken_je_km", "achsen"]
 TS = ["ndvi_mittel", "ndvi_spanne", "ndvi_std", "dndvi_mittel", "dndvi_std", "dhell_mittel", "dswir_mittel", "dblau_mittel",
       "dndvi_vs_start_min", "dndvi_vs_start_letzt", "vv_kontrast_mittel", "vv_kontrast_std", "dvv_vs_start_letzt",
@@ -242,10 +243,15 @@ def apply(con, m: dict, fs: list, X: np.ndarray, ids: list, log=print) -> dict:
     """score the finds; open finds below the threshold are rejected (reason 'nachfilter'), earlier ones above it restored"""
     p = m["model"].predict_proba(X)[:, 1]
     t = m["report"]["schwelle"]
+    # the current edge: a park built in the last quarters has a low mean "built" probability and looked like a false find –
+    # the September–November search of 15 voivodeships (30.12.2026) lost more than half of its new finds this way. A find
+    # whose last quarter reads "built" (dating model ≥ EDGE_P) is never rejected by the filter, only scored.
+    k = FEATURES.index("p_gebaut_letzt")
+    edge = np.nan_to_num(X[:, k], nan=0.0) >= EDGE_P
     lab = {f: l for f, _, l in fs}
     n = {"abgelehnt": 0, "wiederhergestellt": 0}
-    for fid, pp in zip(ids, p):
-        info = json.dumps({"p": round(float(pp), 3), "modell": m["name"], "schwelle": round(t, 3)})
+    for fid, pp, ed in zip(ids, p, edge):
+        info = json.dumps({"p": round(float(pp), 3), "modell": m["name"], "schwelle": round(t, 3), "rand": bool(ed)})
         con.execute("UPDATE freiflaeche SET quellen = jsonb_set(COALESCE(quellen, '{}'::jsonb), '{nachfilter}', %s::jsonb) WHERE id = %s",
                     [info, fid])
         if lab.get(fid) is not None:
@@ -253,10 +259,10 @@ def apply(con, m: dict, fs: list, X: np.ndarray, ids: list, log=print) -> dict:
         cur = con.execute("SELECT pruefstatus, verwurf_grund FROM freiflaeche WHERE id = %s", [fid]).fetchone()
         if not cur:
             continue
-        if pp < t and cur[0] != "verworfen":
+        if pp < t and not ed and cur[0] != "verworfen":
             con.execute("UPDATE freiflaeche SET pruefstatus = 'verworfen', verwurf_grund = 'nachfilter', updated_at = now() WHERE id = %s", [fid])
             n["abgelehnt"] += 1
-        elif pp >= t and cur[0] == "verworfen" and cur[1] == "nachfilter":
+        elif (pp >= t or ed) and cur[0] == "verworfen" and cur[1] == "nachfilter":
             con.execute("UPDATE freiflaeche SET pruefstatus = 'kandidat', verwurf_grund = NULL, updated_at = now() WHERE id = %s", [fid])
             n["wiederhergestellt"] += 1
     return n

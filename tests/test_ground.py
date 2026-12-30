@@ -2314,13 +2314,18 @@ def test_postfilter_shape_series_and_gate(con, tmp_path):
         def predict_proba(self, X):
             return np.array([[1 - v, v] for v in X[:, 0]])
     ids = [f for f, _, _ in fs]
-    Xa = np.array([[0.1], [0.1], [0.1], [0.9], [0.9]])
+    Xa = np.zeros((5, len(pf.FEATURES))); Xa[:, 0] = [0.1, 0.1, 0.1, 0.9, 0.9]
     n = pf.apply(con, {"model": M(), "report": {"schwelle": 0.5}, "name": "TEST"}, fs, Xa, ids)
     st = dict(con.execute("SELECT id, pruefstatus FROM freiflaeche WHERE id LIKE 'ff-de-TEST-pf%%'").fetchall())
     assert st["ff-de-TEST-pf1"] == "manuell_geprueft" and st["ff-de-TEST-pf3"] == "verworfen" and st["ff-de-TEST-pf4"] == "kandidat"
     assert n == {"abgelehnt": 1, "wiederhergestellt": 1}
     assert con.execute("SELECT quellen->'nachfilter'->>'p' FROM freiflaeche WHERE id = 'ff-de-TEST-pf3'").fetchone()[0] == "0.1"
     # blind check: rejected finds open again, mixed with kept ones, the filter's decision kept
+    # the edge: built in the last quarter → never rejected, an earlier rejection restored
+    Xe = Xa.copy(); Xe[:, pf.FEATURES.index("p_gebaut_letzt")] = 0.9
+    con.execute("UPDATE freiflaeche SET pruefstatus = 'verworfen', verwurf_grund = 'nachfilter' WHERE id = 'ff-de-TEST-pf3'")
+    assert pf.apply(con, {"model": M(), "report": {"schwelle": 0.5}, "name": "TEST"}, fs, Xe, ids)["wiederhergestellt"] == 1
+    pf.apply(con, {"model": M(), "report": {"schwelle": 0.5}, "name": "TEST"}, fs, Xa, ids)
     assert pf.make_sample(con, "TEST-nf", ["de-a"], 5, 5) == {"abgelehnt": 1, "behalten": 1}
     r = con.execute("SELECT pruefstatus, quellen->'erstpruefung'->>'grund', quellen->'stichprobe'->>'weg' FROM freiflaeche "
                     "WHERE id = 'ff-de-TEST-pf3'").fetchone()
