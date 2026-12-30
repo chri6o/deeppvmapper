@@ -104,7 +104,7 @@ def finds(con, region: str) -> list[tuple]:
     """(fid, geometry, label) of the search finds of a region: 1 PV, 0 not PV, None open"""
     from shapely import wkb
     rows = con.execute("""
-      SELECT f.id, ST_AsBinary(f.geom_zaun), f.pruefstatus, f.verwurf_grund,
+      SELECT f.id, ST_AsBinary(f.geom_zaun), f.pruefstatus, f.verwurf_grund, f.first_seen,
              EXISTS (SELECT 1 FROM ground_register_match m JOIN ground_register r USING (source, unit_id)
                      WHERE m.fid = f.id AND r.source = 'mastr')
       FROM freiflaeche f
@@ -112,7 +112,7 @@ def finds(con, region: str) -> list[tuple]:
         AND COALESCE(f.verwurf_grund, '') NOT LIKE 'doppelt%%' AND COALESCE(f.verwurf_grund, '') NOT LIKE 'gebaeude%%'
       ORDER BY f.id""", [region]).fetchall()
     out = []
-    for fid, gb, st, grund, mastr in rows:
+    for fid, gb, st, grund, seen, mastr in rows:
         g = grund or ""
         if st in ("manuell_geprueft", "gegenprobe_bestaetigt") or (mastr and st != "verworfen"):
             lab = 1
@@ -121,7 +121,11 @@ def finds(con, region: str) -> list[tuple]:
         else:
             lab = None
         out.append((fid, wkb.loads(bytes(gb)), lab))
+        FIRST_SEEN[fid] = str(seen)[:7] if seen else None
     return out
+
+
+FIRST_SEEN: dict = {}     # fid → first search month, filled by finds(): finds newer than the series are the edge
 
 
 def window(n_quarters: int, today: dt.date | None = None) -> list[str]:
@@ -248,6 +252,13 @@ def apply(con, m: dict, fs: list, X: np.ndarray, ids: list, log=print) -> dict:
     # whose last quarter reads "built" (dating model ≥ EDGE_P) is never rejected by the filter, only scored.
     k = FEATURES.index("p_gebaut_letzt")
     edge = np.nan_to_num(X[:, k], nan=0.0) >= EDGE_P
+    # first seen in a search window that ends after the series: the series cannot show it yet (e.g. found in Sep–Nov, series
+    # to Q3) – scored, not rejected
+    qs = window(12)
+    if qs:
+        y, mo = int(qs[-1][:4]), int(qs[-1][5:7]) + 2           # last month of the series' last quarter
+        last = f"{y}-{mo:02d}"
+        edge = edge | np.array([(FIRST_SEEN.get(f) or "") > last for f in ids])
     lab = {f: l for f, _, l in fs}
     n = {"abgelehnt": 0, "wiederhergestellt": 0}
     for fid, pp, ed in zip(ids, p, edge):
