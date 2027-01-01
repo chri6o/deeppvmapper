@@ -2352,3 +2352,34 @@ def test_history_q_series_follow_saved_groups(tmp_path):
     json.dump({"2024-01-01T00:00:00Z": [[1, 2], [3, 4], [5, 6], [7, 8]]}, open(d / "teil0.json", "w"))
     s = history_q.load_series(str(d), [[("x", None)], [("a", None), ("b", None)]])
     assert set(s) == {"a", "b"} and s["b"][0]["2024-01"] == [5, 6]
+
+
+def test_history_series_extended_by_new_quarter(tmp_path):
+    """a cached group that ends with Q3 gets Q4 added once the quarter is complete, without reading the whole series again"""
+    from pvmapper.ground import history_local as hl
+    calls = []
+
+    def fn(geoms, start, end, cfg, cancel, period, per):
+        calls.append((start, end))
+        return json.dumps({f"{start}T00:00:00Z": [[1, 2], [3, 4]]})
+
+    class J:
+        def log(self, *a): pass
+        def check_cancel(self): pass
+        def step(self, **k): pass
+    import pvmapper.ground.rerank as rr
+    orig = rr.geometries
+    rr.geometries = lambda g: []
+    try:
+        grp = [("a", None)]
+        hl.run_groups(J(), {}, [grp], str(tmp_path), "2019-01-01", "2026-10-01", "quartal", 4, fn=fn)
+        assert calls == [("2019-01-01", "2026-10-01")]
+        p = tmp_path / "teil0.json"
+        js = json.load(open(p)); js["2026-07-01T00:00:00Z"] = [[5, 6], [7, 8]]; json.dump(js, open(p, "w"))
+        hl.run_groups(J(), {}, [grp], str(tmp_path), "2019-01-01", "2027-01-01", "quartal", 4, fn=fn)
+        assert calls[-1] == ("2026-10-01", "2027-01-01")
+        assert "2026-10-01T00:00:00Z" in json.load(open(p)) and "2026-07-01T00:00:00Z" in json.load(open(p))
+        hl.run_groups(J(), {}, [grp], str(tmp_path), "2019-01-01", "2027-01-01", "quartal", 4, fn=fn)
+        assert len(calls) == 2                                                 # nothing left to add
+    finally:
+        rr.geometries = orig

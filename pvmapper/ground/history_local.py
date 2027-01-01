@@ -168,6 +168,45 @@ def group_series_s1(fc: dict, start: str, end: str, cfg: dict, cancel=None, peri
     return json.dumps(out)
 
 
+def _next_start(key: str, period: str) -> str:
+    """start of the period after the one that begins at key ('2026-07-01T…' + quarter → '2026-10-01')"""
+    import datetime as _dt
+    y, m = int(key[:4]), int(key[5:7]) + (3 if period == "quartal" else 1)
+    while m > 12:
+        m -= 12
+        y += 1
+    return _dt.date(y, m, 1).isoformat()
+
+
+def _extend(job, cfg, grp, p: str, end: str, period: str, per_period, fn, i: int, n: int):
+    """a cached group ends before `end` (a new quarter has completed): read only the missing periods and add them
+    (1.1.2027: unchanged groups kept their series to Q3 and never got Q4)"""
+    from .rerank import geometries
+    try:
+        js = json.load(open(p))
+    except (OSError, ValueError):
+        return
+    if not js:
+        return
+    nxt = _next_start(max(js), period)
+    if nxt >= end:
+        return
+    job.check_cancel()
+    try:
+        text = (fn or group_series)(geometries(grp), nxt, end, cfg, job.check_cancel, period, per_period)
+    except Exception as e:                                              # noqa: BLE001
+        if type(e).__name__ == "Cancelled":
+            raise
+        job.log(f"Teil {i + 1}/{n} verlängern: {type(e).__name__}: {str(e)[:200]}")
+        return
+    js.update(json.loads(text))
+    with open(p + ".part", "w") as f:
+        json.dump(js, f)
+    os.replace(p + ".part", p)
+    if i < 2 or (i + 1) % 10 == 0:
+        job.log(f"Teil {i + 1}/{n} um {nxt[:7]} bis {end[:7]} verlängert")
+
+
 def run_groups(job, cfg: dict, groups: list, d: str, start: str, end: str, period: str = "monat",
                per_period: int | None = None, fn=None) -> dict[int, str]:
     """one group after the other, results kept as <d>/teil<i>.json (restartable; another grouping starts afresh)"""
@@ -199,6 +238,8 @@ def run_groups(job, cfg: dict, groups: list, d: str, start: str, end: str, perio
     results = {}
     for i, grp in enumerate(groups):
         p = os.path.join(d, f"teil{i}.json")
+        if os.path.exists(p):
+            _extend(job, cfg, grp, p, end, period, per_period, fn, i, len(groups))
         if not os.path.exists(p):
             job.check_cancel()
             t0 = time.time()
